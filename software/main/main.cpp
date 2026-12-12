@@ -16,18 +16,25 @@ namespace drone {
 
   const float complementary_filter_alpha = 0.98;
 
+  // motor pins
   const uint8_t motor_pwm_pins[4] = {33, 25, 26, 27};
   const uint8_t motor_enable_pin = 32;
 
+  // pid tuning
   const Vector3 pid_constants[] = {
       // p,    i,    d
       {1.0, 0.0, 0.0},  // roll
       {1.0, 0.0, 0.0},  // pitch
       {1.0, 0.0, 0.0},  // yaw
   };
+
+  // input variables
+  Vector3 target_orientation = {0.0, 0.0, 0.0};
+  bool enabled = false;
+  float throttle = 0.0;
   const float input_change_rate = 5.0;
 
-  Vector3 target_orientation = {0.0, 0.0, 0.0};
+  // drone movement
   Vector3 orientation = {0.0, 0.0, 0.0};
   Vector3 pid_output = {0.0, 0.0, 0.0};
   float altitude = 0.0;
@@ -97,6 +104,20 @@ namespace drone {
       case 'e':
         target_orientation.z -= input_change_rate * delta_time;
         break;
+      case 'x':
+        throttle += input_change_rate * delta_time;
+        if (throttle > 100.0)
+          throttle = 100.0;
+        break;
+      case 'y':
+        throttle -= input_change_rate * delta_time;
+        if (throttle < 0.0)
+          throttle = 0.0;
+        break;
+      case ' ':
+        enabled = !enabled;
+        digitalWrite(motor_enable_pin, enabled);
+        break;
       default:
         break;
       }
@@ -132,7 +153,29 @@ namespace drone {
   }
 
   void update_motors() {
-    float motor_speeds[4] = {0.0, 0.0, 0.0, 0.0};
+    // 0=fl   1=fr   2=bl   3=br
+    float motor_speeds[4];
+    memset(motor_speeds, throttle, 4);
+
+    // yaw rotation
+    motor_speeds[0] += pid_output.z;
+    motor_speeds[1] -= pid_output.z;
+    motor_speeds[2] += pid_output.z;
+    motor_speeds[3] -= pid_output.z;
+
+    // roll rotation
+    motor_speeds[0] += pid_output.x;
+    motor_speeds[1] += pid_output.x;
+    motor_speeds[2] -= pid_output.x;
+    motor_speeds[3] -= pid_output.x;
+
+    // pitch rotation
+    motor_speeds[0] += pid_output.y;
+    motor_speeds[1] += pid_output.y;
+    motor_speeds[2] -= pid_output.y;
+    motor_speeds[3] -= pid_output.y;
+
+    for (uint8_t i = 0; i < 4; i++) ledcWrite(motor_pwm_pins[i], motor_speeds[i]);
   }
 
   void update() {
@@ -152,6 +195,7 @@ namespace drone {
 
     if (millis() > log_time) {
       LOGln();
+      LOGln("height input:         enabled = %s, thorttle = %f", enabled ? "true" : "false", throttle);
       LOGln("orientation:          roll = %f, pitch = %f, yaw = %f", orientation.x, orientation.y, orientation.z);
       LOGln("target orientation:   roll = %f, pitch = %f, yaw = %f", target_orientation.x, target_orientation.y, target_orientation.z);
 
