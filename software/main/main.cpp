@@ -143,11 +143,12 @@ namespace drone {
     static Vector3 integral_accumulator = {0.0, 0.0, 0.0};
     static Vector3 derivative_last_error = {0.0, 0.0, 0.0};
     for (uint8_t idx = 0; idx < 3; idx++) {
-      error = (target_orientation[idx] - orientation[idx]) * delta_time;
+      error = target_orientation[idx] - orientation[idx];
       p = pid_constants[idx][0] * error;
-      integral_accumulator[idx] += error;
+      integral_accumulator[idx] += error * delta_time;
       i = pid_constants[idx][1] * integral_accumulator[idx];
-      d = pid_constants[idx][2] * (derivative_last_error[idx] - error);
+      d = pid_constants[idx][2] * (error - derivative_last_error[idx]) / delta_time;
+      derivative_last_error[idx] = error;
       pid_output[idx] = p + i + d;
     }
   }
@@ -180,10 +181,10 @@ namespace drone {
 
   void update() {
     static unsigned long log_time = 0.0;
-    static unsigned long last_time = millis();
+    static unsigned long last_time = 0.0;
 
-    delta_time = (millis() - last_time) / 1000.0;
-    last_time = millis();
+    delta_time = (micros() - last_time) / 1000000.0;
+    last_time = micros();
 
     mpu6050::update();
     altitude = bmp180::read_altitude();
@@ -193,13 +194,32 @@ namespace drone {
     pid_calculation();
     update_motors();
 
+    // // test pid
+    // static float cur, vel;
+    // float p, i, d, error;
+    // static float integral_accumulator;
+    // static float derivative_last_error;
+
+    // error = throttle - cur;
+    // p = 1.5 * error;
+    // integral_accumulator += error * delta_time;
+    // i = 0.1 * integral_accumulator;
+    // d = 0.01 * (error - derivative_last_error) / delta_time;
+    // derivative_last_error = error;
+    // float pid = p + i + d;
+    // LOGln(">pid-output:%f", pid);
+    // LOGln(">pid-target:%f", throttle);
+    // LOGln(">pid-current:%f", cur);
+    // vel += pid;
+    // cur += vel;
+
     if (millis() > log_time) {
       LOGln();
-      LOGln("height input:         enabled = %s, thorttle = %f", enabled ? "true" : "false", throttle);
+      LOGln("height input:         enabled = %s, throttle = %f", enabled ? "true" : "false", throttle);
       LOGln("orientation:          roll = %f, pitch = %f, yaw = %f", orientation.x, orientation.y, orientation.z);
       LOGln("target orientation:   roll = %f, pitch = %f, yaw = %f", target_orientation.x, target_orientation.y, target_orientation.z);
 
-      log_time = millis() + 1000;
+      log_time = millis() + 1000.0;
     }
   }
 }
