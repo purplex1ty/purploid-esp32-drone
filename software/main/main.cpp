@@ -44,60 +44,72 @@ namespace drone {
   float altitude = 0.0;
   float delta_time = 0.0;
 
-  const char* ap_ssid = "purploid-drone";
-  const char* ap_pass = "12345678";
+  namespace server {
+    const char* ap_ssid = "purploid-drone";
+    const char* ap_pass = nullptr;
 
-  const byte DNS_PORT = 53;
-  static DNSServer dns_server;
-  static AsyncWebServer server(80);
+    const byte DNS_PORT = 53;
+    static DNSServer dns_server;
+    static AsyncWebServer server(80);
 
-  void on_request(AsyncWebServerRequest* request) {
-    if (request) {
-      LOGln("Incoming request:");
-      AsyncClient* client = request->client();
-      WebRequestMethodComposite method = request->method();
-      LOGln("\tMethod: %s", request->methodToString());
-      String host = request->host();
-      LOGln("\tHost: %s", host.c_str());
-      String path = request->url();
-      LOGln("\tPath: %s", path.c_str());
-      uint8_t param_c = request->params();
-      const AsyncWebParameter* params[param_c];
-      LOGln("\tParameters: ");
-      for (uint8_t i = 0; i < param_c; i++) {
-        params[i] = request->getParam(i);
-        LOGln("\t%s=%s", params[i]->name().c_str(), params[i]->value().c_str());
-      }
-      LOGln("\tHeaders:");
-      for (size_t i = 0; i < request->headers(); i++) {
-        const AsyncWebHeader* h = request->getHeader(i);
-        LOGln("\t%s: %s", h->name().c_str(), h->value().c_str());
-      }
+    volatile bool client_setup = false;
 
-      if (host == "openbrowser.purploid.io") {
-        if (path == "/" || path == "/index.html") {
-          request->send(200, "text/html", pages::captive_portal_html);
-        } else if (path == "/style.css")
-          request->send(200, "text/css", pages::style_css);
-        else if (path == "/script.js")
-          request->send(200, "application/javascript", pages::script_js);
-        else
-          request->redirect("/");
-      } else if (host == "purploid.io") {
-        if (path == "/" || path == "/index.html") {
-          request->send(200, "text/html", pages::index_html);
-        } else if (path == "/style.css")
-          request->send(200, "text/css", pages::style_css);
-        else if (path == "/script.js")
-          request->send(200, "application/javascript", pages::script_js);
-        else
-          request->redirect("/");
-      } else {
-        if (host == "captive.apple.com")
-          request->send(200, "text/html", "Success");
-        request->redirect("http://openbrowser.purploid.io");
+    void on_request(AsyncWebServerRequest* request) {
+      if (request) {
+        LOGln("Incoming request:");
+        AsyncClient* client = request->client();
+        WebRequestMethodComposite method = request->method();
+        LOGln("\tMethod: %s", request->methodToString());
+        String host = request->host();
+        LOGln("\tHost: %s", host.c_str());
+        String path = request->url();
+        LOGln("\tPath: %s", path.c_str());
+        uint8_t param_c = request->params();
+        const AsyncWebParameter* params[param_c];
+        LOGln("\tParameters: ");
+        for (uint8_t i = 0; i < param_c; i++) {
+          params[i] = request->getParam(i);
+          LOGln("\t%s=%s", params[i]->name().c_str(), params[i]->value().c_str());
+        }
+        LOGln("\tHeaders:");
+        for (size_t i = 0; i < request->headers(); i++) {
+          const AsyncWebHeader* h = request->getHeader(i);
+          LOGln("\t%s: %s", h->name().c_str(), h->value().c_str());
+        }
+
+        if (host == "purploid.io") {
+          if (path == "/" || path == "/index.html")
+            request->send(200, "text/html", pages::index_html);
+          else if (path == "/setup.html") {
+            request->send(200, "text/html", pages::captive_portal_html);
+            if (request->hasParam("done"))
+              client_setup = true;
+          } else if (path == "/style.css")
+            request->send(200, "text/css", pages::style_css);
+          else if (path == "/script.js")
+            request->send(200, "application/javascript", pages::script_js);
+          else
+            request->redirect("/");
+        } else if (host == "captive.apple.com") {
+          // only send success (blue done instead of cancel button) after done is send so it will open the cp
+          if (client_setup)
+            request->send(200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>");
+          else
+            request->redirect("http://purploid.io/setup.html");
+        } else
+          request->redirect("http://purploid.io");
       }
     }
+
+    void init() {
+      WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1);  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
+      WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
+      dns_server.start(DNS_PORT, "*", WiFi.softAPIP());
+      server.onNotFound(on_request);
+      server.begin();
+    }
+
+    void update() { dns_server.processNextRequest(); }
   }
 
   void init_motors() {
@@ -138,10 +150,7 @@ namespace drone {
     SERIAL_BEGIN(115200);
     LOGln("\n\nPurploid-ESP32Drone starting...\t");
 
-    WiFi.softAP(ap_ssid, ap_pass);
-    dns_server.start(DNS_PORT, "*", WiFi.softAPIP());
-    server.onNotFound(on_request);
-    server.begin();
+    server::init();
     init_sensors();
     init_motors();
 
@@ -246,14 +255,13 @@ namespace drone {
   }
 
   void update() {
-    dns_server.processNextRequest();
-
     static unsigned long log_time = 0.0;
     static unsigned long last_time = 0.0;
 
     delta_time = (micros() - last_time) / 1000000.0;
     last_time = micros();
 
+    server::update();
     mpu6050::update();
     altitude = bmp180::read_altitude();
 
@@ -292,7 +300,6 @@ namespace drone {
   }
 }
 
-// =====================================================================
 void setup() {
   SERIAL_BEGIN(115200);
   drone::init();

@@ -1,8 +1,9 @@
 #include "Arduino.h"
 
 namespace drone {
-  namespace pages {
-    const char* index_html = R"(
+  namespace server {
+    namespace pages {
+      const char* index_html = R"(
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -11,7 +12,7 @@ namespace drone {
     <script src="script.js"></script>
     <link rel="stylesheet" href="style.css">
     <link rel="icon" href="data:,">
-    <title>Purploid-Drone-CP</title>
+    <title>Purploid-ESP32-Drone</title>
 </head>
 <body>
     <canvas id="canvas1"></canvas>
@@ -19,7 +20,7 @@ namespace drone {
     <h1>Welcome!</h1> 
 </body>
 </html>)";
-    const char* captive_portal_html = R"(
+      const char* captive_portal_html = R"(
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -28,16 +29,19 @@ namespace drone {
     <script src="script.js"></script>
     <link rel="stylesheet" href="style.css">
     <link rel="icon" href="data:,">
-    <title>Purploid-Drone-CP</title>
+    <title>Purploid-Setup</title>
 </head>
 <body>
     <canvas id="canvas1"></canvas>
     <canvas id="canvas2"></canvas>
     <h1>Welcome!</h1> 
-    <p>To start with the purploid-drone, visit <a href="http://purploid.io">purploid.io</a> in your webbrowser</h1>
+    <p>To start with the purploid-drone, click <a href="http://purploid.io" target="_blank" rel="noopener noreferrer">here</a> (or open it manually: http:/&zwnj;/purploid&zwnj;.io)</p>
+    <script>
+        if (!window.location.search.includes("done")) { setTimeout(() => { window.location.replace("http://purploid.io/setup.html?done"); }, 100); }
+    </script>
 </body>
 </html>)";
-    const char* style_css = R"(
+      const char* style_css = R"(
 * {
     margin: 0;
     padding: 0;
@@ -57,7 +61,8 @@ h1 {
 p {
     text-wrap: wrap;
     text-align: center;
-    font-size: 3vw;
+    font-size: 4vw;
+    margin-block: 4vw;
 }
 a {
     text-decoration: none;
@@ -65,7 +70,7 @@ a {
 }
 )";
 
-    const char* script_js = R"(
+      const char* script_js = R"(
 window.addEventListener('DOMContentLoaded', () => {
     // Matrix Rain Effect
     {
@@ -270,5 +275,6 @@ window.addEventListener('DOMContentLoaded', () => {
         sections[0].style.scale = "1";
     }
 });)";
+    }
   }
 }
