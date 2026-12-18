@@ -1,5 +1,6 @@
 #include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
+#include <Preferences.h>
 #include <WiFi.h>
 
 #include "pages.h"
@@ -18,6 +19,8 @@
 #endif
 
 namespace drone {
+  Preferences prefs;
+
   const float complementary_filter_alpha = 0.98;
 
   // motor pins
@@ -25,7 +28,7 @@ namespace drone {
   const uint8_t motor_enable_pin = 32;
 
   // pid tuning
-  const Vector3 pid_constants[] = {
+  Vector3 pid_constants[] = {
       // p,    i,    d
       {1.0, 0.0, 0.0},  // roll
       {1.0, 0.0, 0.0},  // pitch
@@ -57,7 +60,6 @@ namespace drone {
     void on_request(AsyncWebServerRequest* request) {
       if (request) {
         LOGln("Incoming request:");
-        AsyncClient* client = request->client();
         WebRequestMethodComposite method = request->method();
         LOGln("\tMethod: %s", request->methodToString());
         String host = request->host();
@@ -88,7 +90,44 @@ namespace drone {
             request->send(200, "text/css", pages::style_css);
           else if (path == "/script.js")
             request->send(200, "application/javascript", pages::script_js);
-          else
+          else if (path == "/api/pid_constants") {
+            if (method == HTTP_GET) {
+              char buf[180];
+              snprintf(buf, sizeof(buf),
+                       "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                       "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                       "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
+                       pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
+              request->send(200, "application/json", buf);
+              LOGln("Sent pid_constants: %s", buf);
+            } else if (method == HTTP_POST) {
+              if (!request->hasParam("axis") || !request->hasParam("term") || !request->hasParam("value")) {
+                request->send(400, "text/plain", "Bad Request, one or more required parameters not given");
+                return;
+              }
+              const String axis_str = request->getParam("axis")->value();
+              const uint8_t axis = axis_str == "roll" ? 0 : axis_str == "pitch" ? 1 : axis_str == "yaw" ? 2 : 255;
+              const String term_str = request->getParam("term")->value();
+              const uint8_t term = term_str == "p" ? 0 : term_str == "i" ? 1 : term_str == "d" ? 2 : 255;
+              const float value = request->getParam("value")->value().toFloat();
+
+              if (axis > 2 || term > 2 || abs(value) > 5) {
+                request->send(400, "text/plain", "Bad Request, values out of range");
+                return;
+              }
+
+              pid_constants[axis][term] = value;
+              char buf[180];
+              snprintf(buf, sizeof(buf),
+                       "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                       "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                       "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
+                       pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
+              LOGln("Got pid_constants: %s", buf);
+
+              request->send(200, "text/plain", "OK");
+            }
+          } else
             request->redirect("/");
         } else if (host == "captive.apple.com") {
           // only send success (blue done instead of cancel button) after done is send so it will open the cp
@@ -96,20 +135,43 @@ namespace drone {
             request->send(200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>");
           else
             request->redirect("http://purploid.io/setup.html");
-        } else
+        } else if (host == "www.msftconnecttest.com")
+          if (client_setup)
+            request->send(200, "text/plain", "Microsoft Connect Test");
+          else
+            request->redirect("http://purploid.io/setup.html");
+        else if (host == "steamconnecttest.com")
+          request->redirect("http://purploid.io/setup.html");
+        else if (host == "firefox-portal-detection.com")
+          request->redirect("http://purploid.io/setup.html");
+        else
           request->redirect("http://purploid.io");
       }
     }
 
     void init() {
-      WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1);  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
+      LOG("Initializing server...         ");
+      if (!WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1))  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
+        LOG("Error initializing WiFi access point");
+      if (!dns_server.start(DNS_PORT, "*", WiFi.softAPIP()))
+        LOG("Error initializing DNS server");
+
       WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
-      dns_server.start(DNS_PORT, "*", WiFi.softAPIP());
       server.onNotFound(on_request);
       server.begin();
+      LOG("done.");
     }
 
     void update() { dns_server.processNextRequest(); }
+  }
+
+  void update_pid_constants(bool read_write) {
+    prefs.begin("purploid-drone", false);
+    if (read_write)  // write
+      prefs.putBytes("pid_constants", pid_constants, sizeof(pid_constants));
+    else if (prefs.getBytesLength("pid_constants") == sizeof(pid_constants))  // just read if already initialised
+      prefs.getBytes("pid_constants", pid_constants, sizeof(pid_constants));
+    prefs.end();
   }
 
   void init_motors() {
@@ -150,6 +212,7 @@ namespace drone {
     SERIAL_BEGIN(115200);
     LOGln("\n\nPurploid-ESP32Drone starting...\t");
 
+    update_pid_constants(false);
     server::init();
     init_sensors();
     init_motors();

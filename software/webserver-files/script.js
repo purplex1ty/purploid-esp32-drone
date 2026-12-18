@@ -1,5 +1,18 @@
 
 window.addEventListener('DOMContentLoaded', () => {
+    // set body id dependent on page and highlight current page link in navbar
+    {
+        const html_name = location.href.split("/").pop();
+        console.log(html_name);
+        document.body.id = html_name.split(".").at(-2) + "-page";
+        console.log(document.body.id);
+
+        for (link of document.querySelectorAll("nav a")) {
+            if (link.href == "http://purploid.io/" + html_name)
+                link.id = "current_page";
+        }
+    }
+
     // Matrix Rain Effect
     {
         const fontSize = 18;
@@ -14,15 +27,14 @@ window.addEventListener('DOMContentLoaded', () => {
         const ctx = canvas.getContext("2d");
         canvas.width = window.innerWidth;
         canvas.height = window.innerHeight;
-        canvas.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(1.6px); -webkit-filter: blur(1.6px);" : "");
+        canvas.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(.5vw); -webkit-filter: blur(.5vw);" : "");
 
         //Setup canvas 2
         const canvas2 = document.getElementById("canvas2");
         const ctx2 = canvas2.getContext("2d");
         canvas2.width = window.innerWidth;
         canvas2.height = window.innerHeight;
-        console.log(canvas.style);
-        canvas2.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(2.6px); -webkit-filter: blur(2.6px);" : "");
+        canvas2.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(.6vw); -webkit-filter: blur(.6vw);" : "");
 
         class Trail {
             constructor(x, y, length, speed) {
@@ -162,44 +174,44 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     // Section button links
-    {
-        const sections = document.querySelectorAll("#sections > div");
-        sections.forEach((section, index) => {
-            const section_buttons = section.querySelectorAll("[class^=section_]");
-            const next_button = section.querySelector(".next_section");
-            const previous_button = section.querySelector(".previous_section");
-            section_buttons.forEach(button => {
-                const jump_section = Array.from(sections).find(s => s.id === button.className.split(" ").find(c => c.startsWith("section_")).slice(8));
-                console.log(jump_section);
-                if (jump_section) {
-                    button.addEventListener('click', () => {
-                        section.style.opacity = "0";
-                        section.style.scale = "0";
-                        jump_section.style.opacity = "1";
-                        jump_section.style.scale = "1";
-                    });
-                }
-                else
-                    console.log("No jump section found with id: " + jump_section_name);
-            });
-            if (next_button) {
-                next_button.addEventListener('click', () => {
-                    section.style.opacity = "0";
-                    section.style.scale = "0";
-                    sections[index + 1].style.opacity = "1";
-                    sections[index + 1].style.scale = "1";
-                });
-            }
-            if (previous_button) {
-                previous_button.addEventListener('click', () => {
-                    section.style.opacity = "0";
-                    section.style.scale = "0";
-                    sections[index - 1].style.opacity = "1";
-                    sections[index - 1].style.scale = "1";
-                });
-            }
-        });
-        sections[0].style.opacity = "1";
-        sections[0].style.scale = "1";
-    }
+    // {
+    //     const sections = document.querySelectorAll("#sections > div");
+    //     sections.forEach((section, index) => {
+    //         const section_buttons = section.querySelectorAll("[class^=section_]");
+    //         const next_button = section.querySelector(".next_section");
+    //         const previous_button = section.querySelector(".previous_section");
+    //         section_buttons.forEach(button => {
+    //             const jump_section = Array.from(sections).find(s => s.id === button.className.split(" ").find(c => c.startsWith("section_")).slice(8));
+    //             console.log(jump_section);
+    //             if (jump_section) {
+    //                 button.addEventListener('click', () => {
+    //                     section.style.opacity = "0";
+    //                     section.style.scale = "0";
+    //                     jump_section.style.opacity = "1";
+    //                     jump_section.style.scale = "1";
+    //                 });
+    //             }
+    //             else
+    //                 console.log("No jump section found with id: " + jump_section_name);
+    //         });
+    //         if (next_button) {
+    //             next_button.addEventListener('click', () => {
+    //                 section.style.opacity = "0";
+    //                 section.style.scale = "0";
+    //                 sections[index + 1].style.opacity = "1";
+    //                 sections[index + 1].style.scale = "1";
+    //             });
+    //         }
+    //         if (previous_button) {
+    //             previous_button.addEventListener('click', () => {
+    //                 section.style.opacity = "0";
+    //                 section.style.scale = "0";
+    //                 sections[index - 1].style.opacity = "1";
+    //                 sections[index - 1].style.scale = "1";
+    //             });
+    //         }
+    //     });
+    //     sections[0].style.opacity = "1";
+    //     sections[0].style.scale = "1";
+    // }
 });

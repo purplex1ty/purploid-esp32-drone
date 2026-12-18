@@ -1,5 +1,4 @@
-#ifndef SENSORS_H
-#define SENSORS_H
+#pragma once
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -62,4 +61,3 @@ namespace mpu6050 {
   Vector3 read_acceleration();
   Vector3 read_gyro();
 }  // namespace mpu6050
-#endif  // #ifndef SENSORS_H
