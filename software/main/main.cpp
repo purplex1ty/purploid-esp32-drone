@@ -1,7 +1,8 @@
 #include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
-#include <WiFi.h>
 #include <Preferences.h>
+#include <WiFi.h>
+
 #include "LittleFS.h"
 #include "sensors.h"
 
@@ -155,18 +156,18 @@ namespace drone {
       LOG("Initializing server...         ");
       if (!WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1)) {  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
         LOG("Error initializing WiFi access point");
-        while (true) {
-        }
+        while (true)  // loop indefinitely
+          ;
       }
       if (!dns_server.start(DNS_PORT, "*", WiFi.softAPIP())) {
         LOG("Error initializing DNS server");
-        while (true) {
-        }
+        while (true)  // loop indefinitely
+          ;
       }
       if (!LittleFS.begin(true)) {
         Serial.println("Error initializing LittleFS");
-        while (true) {
-        }
+        while (true)  // loop indefinitely
+          ;
       }
       WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
       server.onNotFound(handle_request);
@@ -192,10 +193,8 @@ namespace drone {
     pinMode(motor_enable_pin, OUTPUT);    // init enable pin as output
     digitalWrite(motor_enable_pin, LOW);  // disable motors at start
     for (uint8_t i = 0; i < 4; i++) {
-      ledcAttachChannel(motor_pwm_pins[i], 5000, 8,
-                        i);  // attach pwm to the motor pins, 5kHz, 8-bit resolution
-      ledcWrite(motor_pwm_pins[i],
-                0);  // set pwm duty cycle to 0, so motors are off
+      ledcAttachChannel(motor_pwm_pins[i], 5000, 8, i);  // attach pwm to the motor pins, 5kHz, 8-bit resolution
+      ledcWrite(motor_pwm_pins[i], 0);                   // set pwm duty cycle to 0, so motors are off
     }
     LOGln("done.");
   }

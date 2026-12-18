@@ -1,5 +1,7 @@
 
 window.addEventListener('DOMContentLoaded', () => {
+
+
     // set body id dependent on page and highlight current page link in navbar
     {
         let html_name = location.href.split("/").pop();
@@ -8,6 +10,20 @@ window.addEventListener('DOMContentLoaded', () => {
         console.log(html_name);
         document.body.id = html_name.split(".").at(0) + "-page";
         console.log(document.body.id);
+
+        // add navbar and canvas' to all pages
+        if (document.body.id != "setup-page") {
+            const insert = String.raw`
+<canvas id="canvas1"></canvas>
+<canvas id="canvas2"></canvas>
+<nav>
+    <a href="http://purploid.io/index.html"><span class="rounded-icon">home</span></a>
+    <a href="http://purploid.io/control.html"><span class="rounded-icon">flight</span></a>
+    <a href="http://purploid.io/monitor.html"><span class="rounded-icon">desktop_windows</span></a>
+    <a href="http://purploid.io/settings.html"><span class="rounded-icon">instant_mix</span></a>
+</nav>`;
+            document.body.innerHTML = insert + document.body.innerHTML;
+        }
 
         for (link of document.querySelectorAll("nav a")) {
             if (link.href == "http://purploid.io/" + html_name)
