@@ -2,9 +2,11 @@
 window.addEventListener('DOMContentLoaded', () => {
     // set body id dependent on page and highlight current page link in navbar
     {
-        const html_name = location.href.split("/").pop();
+        let html_name = location.href.split("/").pop();
+        if (html_name == "" || html_name == "/")
+            html_name = "index.html";
         console.log(html_name);
-        document.body.id = html_name.split(".").at(-2) + "-page";
+        document.body.id = html_name.split(".").at(0) + "-page";
         console.log(document.body.id);
 
         for (link of document.querySelectorAll("nav a")) {
@@ -172,46 +174,4 @@ window.addEventListener('DOMContentLoaded', () => {
             columns = Math.ceil(canvas.width / fontSize);
         });
     }
-
-    // Section button links
-    // {
-    //     const sections = document.querySelectorAll("#sections > div");
-    //     sections.forEach((section, index) => {
-    //         const section_buttons = section.querySelectorAll("[class^=section_]");
-    //         const next_button = section.querySelector(".next_section");
-    //         const previous_button = section.querySelector(".previous_section");
-    //         section_buttons.forEach(button => {
-    //             const jump_section = Array.from(sections).find(s => s.id === button.className.split(" ").find(c => c.startsWith("section_")).slice(8));
-    //             console.log(jump_section);
-    //             if (jump_section) {
-    //                 button.addEventListener('click', () => {
-    //                     section.style.opacity = "0";
-    //                     section.style.scale = "0";
-    //                     jump_section.style.opacity = "1";
-    //                     jump_section.style.scale = "1";
-    //                 });
-    //             }
-    //             else
-    //                 console.log("No jump section found with id: " + jump_section_name);
-    //         });
-    //         if (next_button) {
-    //             next_button.addEventListener('click', () => {
-    //                 section.style.opacity = "0";
-    //                 section.style.scale = "0";
-    //                 sections[index + 1].style.opacity = "1";
-    //                 sections[index + 1].style.scale = "1";
-    //             });
-    //         }
-    //         if (previous_button) {
-    //             previous_button.addEventListener('click', () => {
-    //                 section.style.opacity = "0";
-    //                 section.style.scale = "0";
-    //                 sections[index - 1].style.opacity = "1";
-    //                 sections[index - 1].style.scale = "1";
-    //             });
-    //         }
-    //     });
-    //     sections[0].style.opacity = "1";
-    //     sections[0].style.scale = "1";
-    // }
 });

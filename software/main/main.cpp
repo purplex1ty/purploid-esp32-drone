@@ -1,9 +1,8 @@
 #include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
-#include <Preferences.h>
 #include <WiFi.h>
-
-#include "pages.h"
+#include <Preferences.h>
+#include "LittleFS.h"
 #include "sensors.h"
 
 #define DEBUG  // comment this out to disable debug output
@@ -57,109 +56,123 @@ namespace drone {
 
     volatile bool client_setup = false;
 
-    void on_request(AsyncWebServerRequest* request) {
-      if (request) {
-        LOGln("Incoming request:");
-        WebRequestMethodComposite method = request->method();
-        LOGln("\tMethod: %s", request->methodToString());
-        String host = request->host();
-        LOGln("\tHost: %s", host.c_str());
-        String path = request->url();
-        LOGln("\tPath: %s", path.c_str());
-        uint8_t param_c = request->params();
-        const AsyncWebParameter* params[param_c];
-        LOGln("\tParameters: ");
-        for (uint8_t i = 0; i < param_c; i++) {
-          params[i] = request->getParam(i);
-          LOGln("\t%s=%s", params[i]->name().c_str(), params[i]->value().c_str());
+    void handle_main_domain(AsyncWebServerRequest* request) {
+      WebRequestMethodComposite method = request->method();
+      String host = request->host();
+      String path = request->url();
+
+      if (path == "/" || path == "/index.html")
+        request->send(LittleFS, "/index.html", "text/html");
+      else if (path == "/style.css")
+        request->send(LittleFS, "/style.css", "text/css");
+      else if (path == "/script.js")
+        request->send(LittleFS, "/script.js", "application/javascript");
+      else if (path == "/roboto.woff2")
+        request->send(LittleFS, "/roboto.woff2", "font/woff2");
+      else if (path == "/icons.woff2")
+        request->send(LittleFS, "/icons.woff2", "font/woff2");
+      else if (path == "/setup.html") {
+        request->send(LittleFS, "/setup.html", "text/html");
+        if (request->hasParam("done"))
+          client_setup = true;
+      } else if (path == "/api/pid_constants") {
+        if (method == HTTP_GET) {
+          char buf[180];
+          snprintf(buf, sizeof(buf),
+                   "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                   "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                   "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
+                   pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
+          request->send(200, "application/json", buf);
+          LOGln("Sent pid_constants: %s", buf);
+        } else if (method == HTTP_POST) {
+          if (!request->hasParam("axis") || !request->hasParam("term") || !request->hasParam("value")) {
+            request->send(400, "text/plain", "Bad Request, one or more required parameters not given");
+            return;
+          }
+          const String axis_str = request->getParam("axis")->value();
+          const uint8_t axis = axis_str == "roll" ? 0 : axis_str == "pitch" ? 1 : axis_str == "yaw" ? 2 : 255;
+          const String term_str = request->getParam("term")->value();
+          const uint8_t term = term_str == "p" ? 0 : term_str == "i" ? 1 : term_str == "d" ? 2 : 255;
+          const float value = request->getParam("value")->value().toFloat();
+
+          if (axis > 2 || term > 2 || abs(value) > 5) {
+            request->send(400, "text/plain", "Bad Request, values out of range");
+            return;
+          }
+
+          pid_constants[axis][term] = value;
+          char buf[180];
+          snprintf(buf, sizeof(buf),
+                   "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                   "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
+                   "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
+                   pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
+          LOGln("Got pid_constants: %s", buf);
+
+          request->send(200, "text/plain", "OK");
         }
-        LOGln("\tHeaders:");
-        for (size_t i = 0; i < request->headers(); i++) {
-          const AsyncWebHeader* h = request->getHeader(i);
-          LOGln("\t%s: %s", h->name().c_str(), h->value().c_str());
-        }
+      } else
+        request->redirect("/");
+    }
 
-        if (host == "purploid.io") {
-          if (path == "/" || path == "/index.html")
-            request->send(200, "text/html", pages::index_html);
-          else if (path == "/setup.html") {
-            request->send(200, "text/html", pages::captive_portal_html);
-            if (request->hasParam("done"))
-              client_setup = true;
-          } else if (path == "/style.css")
-            request->send(200, "text/css", pages::style_css);
-          else if (path == "/script.js")
-            request->send(200, "application/javascript", pages::script_js);
-          else if (path == "/api/pid_constants") {
-            if (method == HTTP_GET) {
-              char buf[180];
-              snprintf(buf, sizeof(buf),
-                       "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                       "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                       "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
-                       pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
-              request->send(200, "application/json", buf);
-              LOGln("Sent pid_constants: %s", buf);
-            } else if (method == HTTP_POST) {
-              if (!request->hasParam("axis") || !request->hasParam("term") || !request->hasParam("value")) {
-                request->send(400, "text/plain", "Bad Request, one or more required parameters not given");
-                return;
-              }
-              const String axis_str = request->getParam("axis")->value();
-              const uint8_t axis = axis_str == "roll" ? 0 : axis_str == "pitch" ? 1 : axis_str == "yaw" ? 2 : 255;
-              const String term_str = request->getParam("term")->value();
-              const uint8_t term = term_str == "p" ? 0 : term_str == "i" ? 1 : term_str == "d" ? 2 : 255;
-              const float value = request->getParam("value")->value().toFloat();
+    void handle_captive_portal(AsyncWebServerRequest* request) {
+      String host = request->host();
 
-              if (axis > 2 || term > 2 || abs(value) > 5) {
-                request->send(400, "text/plain", "Bad Request, values out of range");
-                return;
-              }
-
-              pid_constants[axis][term] = value;
-              char buf[180];
-              snprintf(buf, sizeof(buf),
-                       "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                       "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                       "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
-                       pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
-              LOGln("Got pid_constants: %s", buf);
-
-              request->send(200, "text/plain", "OK");
-            }
-          } else
-            request->redirect("/");
-        } else if (host == "captive.apple.com") {
-          // only send success (blue done instead of cancel button) after done is send so it will open the cp
-          if (client_setup)
-            request->send(200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>");
-          else
-            request->redirect("http://purploid.io/setup.html");
-        } else if (host == "www.msftconnecttest.com")
-          if (client_setup)
-            request->send(200, "text/plain", "Microsoft Connect Test");
-          else
-            request->redirect("http://purploid.io/setup.html");
-        else if (host == "steamconnecttest.com")
-          request->redirect("http://purploid.io/setup.html");
-        else if (host == "firefox-portal-detection.com")
-          request->redirect("http://purploid.io/setup.html");
+      if (host == "captive.apple.com") {
+        // only send success (blue done instead of cancel button) after done is send so it will open the cp
+        if (client_setup)
+          request->send(200, "text/html", "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>");
         else
-          request->redirect("http://purploid.io");
+          request->redirect("http://purploid.io/setup.html");
+      } else if (host == "www.msftconnecttest.com")
+        if (client_setup)
+          request->send(200, "text/plain", "Microsoft Connect Test");
+        else
+          request->redirect("http://purploid.io/setup.html");
+      else if (host == "steamconnecttest.com")
+        request->redirect("http://purploid.io/setup.html");
+      else if (host == "firefox-portal-detection.com")
+        request->redirect("http://purploid.io/setup.html");
+      else
+        request->redirect("http://purploid.io");
+    }
+
+    void handle_request(AsyncWebServerRequest* request) {
+      if (!request) {
+        LOGln("handle_request failed with empty request pointer");
+        return;
       }
+      LOGln("Incoming request:\n\tMethod: %s, Host: %s, Path: %s", request->methodToString(), request->host().c_str(), request->url().c_str());
+
+      if (request->host() == "purploid.io")
+        handle_main_domain(request);
+      else
+        handle_captive_portal(request);
     }
 
     void init() {
       LOG("Initializing server...         ");
-      if (!WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1))  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
+      if (!WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1)) {  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
         LOG("Error initializing WiFi access point");
-      if (!dns_server.start(DNS_PORT, "*", WiFi.softAPIP()))
+        while (true) {
+        }
+      }
+      if (!dns_server.start(DNS_PORT, "*", WiFi.softAPIP())) {
         LOG("Error initializing DNS server");
-
+        while (true) {
+        }
+      }
+      if (!LittleFS.begin(true)) {
+        Serial.println("Error initializing LittleFS");
+        while (true) {
+        }
+      }
       WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
-      server.onNotFound(on_request);
+      server.onNotFound(handle_request);
       server.begin();
-      LOG("done.");
+
+      LOGln("done.");
     }
 
     void update() { dns_server.processNextRequest(); }

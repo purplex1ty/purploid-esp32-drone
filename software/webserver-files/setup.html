@@ -14,7 +14,7 @@
     <h1>Welcome!</h1> 
     <p>To start with the purploid-drone, click <a href="http://purploid.io" target="_blank" rel="noopener noreferrer">here</a> (or open it manually: http:/&zwnj;/purploid&zwnj;.io)</p>
     <script>
-        //if (!window.location.search.includes("done")) { setTimeout(() => { window.location.replace("http://purploid.io/setup.html?done"); }, 200); }
+        if (!window.location.search.includes("done")) { setTimeout(() => { window.location.replace(window.location + "?done"); }, 200); }
     </script>
 </body>
 </html>
