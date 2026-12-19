@@ -1,3 +1,4 @@
+#include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
 #include <Preferences.h>
@@ -47,6 +48,9 @@ namespace drone {
   float altitude = 0.0;
   float delta_time = 0.0;
 
+  void reduce_gyro_error(Vector3* vec);
+  void reduce_accelerometer_error(Vector3* vec);
+
   namespace server {
     const char* ap_ssid = "purploid-drone";
     const char* ap_pass = nullptr;
@@ -56,15 +60,21 @@ namespace drone {
     static AsyncWebServer server(80);
     static AsyncWebSocket ws("/");
 
+    JsonDocument doc;
     volatile bool client_setup = false;
 
     void http_handle_main_domain(AsyncWebServerRequest* request) {
-      WebRequestMethodComposite method = request->method();
       String host = request->host();
       String path = request->url();
 
       if (path == "/" || path == "/index.html")
         request->send(LittleFS, "/index.html", "text/html");
+      else if (path == "/control.html")
+        request->send(LittleFS, "/control.html", "text/html");
+      else if (path == "/monitor.html")
+        request->send(LittleFS, "/monitor.html", "text/html");
+      else if (path == "/settings.html")
+        request->send(LittleFS, "/settings.html", "text/html");
       else if (path == "/style.css")
         request->send(LittleFS, "/style.css", "text/css");
       else if (path == "/script.js")
@@ -77,43 +87,6 @@ namespace drone {
         request->send(LittleFS, "/setup.html", "text/html");
         if (request->hasParam("done"))
           client_setup = true;
-      } else if (path == "/api/pid_constants") {
-        if (method == HTTP_GET) {
-          char buf[180];
-          snprintf(buf, sizeof(buf),
-                   "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                   "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                   "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
-                   pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
-          request->send(200, "application/json", buf);
-          LOGln("Sent pid_constants: %s", buf);
-        } else if (method == HTTP_POST) {
-          if (!request->hasParam("axis") || !request->hasParam("term") || !request->hasParam("value")) {
-            request->send(400, "text/plain", "Bad Request, one or more required parameters not given");
-            return;
-          }
-          const String axis_str = request->getParam("axis")->value();
-          const uint8_t axis = axis_str == "roll" ? 0 : axis_str == "pitch" ? 1 : axis_str == "yaw" ? 2 : 255;
-          const String term_str = request->getParam("term")->value();
-          const uint8_t term = term_str == "p" ? 0 : term_str == "i" ? 1 : term_str == "d" ? 2 : 255;
-          const float value = request->getParam("value")->value().toFloat();
-
-          if (axis > 2 || term > 2 || abs(value) > 5) {
-            request->send(400, "text/plain", "Bad Request, values out of range");
-            return;
-          }
-
-          pid_constants[axis][term] = value;
-          char buf[180];
-          snprintf(buf, sizeof(buf),
-                   "{\"roll\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                   "\"pitch\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f},"
-                   "\"yaw\":{\"p\":%.4f,\"i\":%.4f,\"d\":%.4f}}",
-                   pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
-          LOGln("Got pid_constants: %s", buf);
-
-          request->send(200, "text/plain", "OK");
-        }
       } else
         request->redirect("/");
     }
@@ -153,32 +126,117 @@ namespace drone {
         http_handle_captive_portal(request);
     }
 
-    void ws_handle_message(void* arg, unsigned char* data, size_t len) {
-      LOGln("WS Incoming message: %s", data);
+    void ws_handle_message(AsyncWebSocketClient* client, unsigned char* data, size_t len) {
+      LOGln("WS Incoming message: ");
+      doc.clear();
+      deserializeJson(doc, data);
+#ifdef DEBUG
+      serializeJsonPretty(doc, Serial);
+#endif
+      LOGln("");
+      const String message_type = doc["msg"];
+      LOGln("Message type: %s", message_type.c_str());
+      if (message_type == "set_control") {
+        throttle = doc["throttle"];
+        target_orientation.x = doc["pitch"];
+        target_orientation.y = doc["roll"];
+        target_orientation.z = doc["yaw"];
+        LOGln("Set control: throttle=%f, pitch=%f, roll=%f, yaw=%f", throttle, target_orientation.x, target_orientation.y, target_orientation.z);
+      } else if (message_type == "set_pid_constants") {
+        if (!doc["axis"].is<String>() || !doc["term"].is<String>() || !doc["value"].is<float>())
+          return;
+        const String axis_str = doc["axis"];
+        const uint8_t axis = axis_str == "roll" ? 0 : axis_str == "pitch" ? 1 : axis_str == "yaw" ? 2 : 255;
+        const String term_str = doc["term"];
+        const uint8_t term = term_str == "p" ? 0 : term_str == "i" ? 1 : term_str == "d" ? 2 : 255;
+        const float value = doc["value"];
+
+        if (axis == 255 || term == 255 || abs(value) > 5)
+          return;
+
+        pid_constants[axis][term] = value;
+        LOGln("Set pid_constant: axis=%u, term=%u, value=%f", axis, term, value);
+        LOGln("Set pid_constant: axis=%s, term=%s, value=%f", axis_str.c_str(), term_str.c_str(), value);
+      } else if (message_type == "get_pid_constants") {
+        doc.clear();
+        doc["msg"] = "set_pid_constants";
+        const char* terms[] = {"roll", "pitch", "yaw"};
+        for (uint8_t i = 0; i < 3; i++) {
+          JsonObject pid = doc[terms[i]].to<JsonObject>();
+          pid["p"] = pid_constants[i].x;
+          pid["i"] = pid_constants[i].y;
+          pid["d"] = pid_constants[i].z;
+        }
+        char response[256];
+        serializeJson(doc, response);
+        LOGln("Sent pid_constants: %s", response);
+        client->text(response);
+      }
     }
 
     void ws_event(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type, void* arg, unsigned char* data, size_t len) {
       switch (type) {
       case WS_EVT_CONNECT:
-        LOGln("WS client #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
+        LOGln("WS client #%u connected from %s\n", (unsigned int)client->id(), client->remoteIP().toString().c_str());
         ws.cleanupClients();
         if (ws.count() > 1) {
-          Serial.printf("Rejecting client #%u - server busy\n", client->id());
+          Serial.printf("Rejecting client #%u - server busy\n", (unsigned int)client->id());
           client->close(1008, "Only one client allowed");
           return;
         }
         break;
       case WS_EVT_DISCONNECT:
-        LOGln("WS client #%u disconnected\n", client->id());
+        LOGln("WS client #%u disconnected\n", (unsigned int)client->id());
         break;
-      case WS_EVT_DATA:
-        ws_handle_message(arg, data, len);
+      case WS_EVT_DATA: {
+        AwsFrameInfo* info = (AwsFrameInfo*)arg;
+        if (info->final && info->index == 0 && info->len == len)
+          ws_handle_message(client, data, len);
         break;
+      }
       case WS_EVT_PONG:
       case WS_EVT_PING:
       case WS_EVT_ERROR:
         break;
       }
+    }
+
+    void update_monitor() {
+      doc.clear();
+      doc["msg"] = "update_monitor";
+      {  // bmp180
+        JsonObject bmp180 = doc["bmp180"].to<JsonObject>();
+        bmp180["pressure"] = bmp180::read_pressure();
+        bmp180["altitude"] = bmp180::read_altitude();
+        bmp180["temperature"] = bmp180::read_temperature();
+      }
+      {  // mpu6050
+        JsonObject mpu6050 = doc["mpu6050"].to<JsonObject>();
+        Vector3 gyro = mpu6050::read_gyro();
+        Vector3 accelerometer = mpu6050::read_acceleration();
+        gyro *= delta_time;
+        reduce_gyro_error(&gyro);
+        reduce_accelerometer_error(&accelerometer);
+        JsonObject gyroscope_object = mpu6050["gyroscope"].to<JsonObject>();
+        gyroscope_object["roll"] = gyro.x;
+        gyroscope_object["pitch"] = gyro.y;
+        gyroscope_object["yaw"] = gyro.z;
+        JsonObject accelerometer_object = mpu6050["accelerometer"].to<JsonObject>();
+        accelerometer_object["x"] = accelerometer.x;
+        accelerometer_object["y"] = accelerometer.y;
+        accelerometer_object["z"] = accelerometer.z;
+        mpu6050["temperature"] = mpu6050::read_temperature();
+      }
+      {  // drone
+        JsonObject drone = doc["drone"].to<JsonObject>();
+        JsonObject orientation_object = drone["orientation"].to<JsonObject>();
+        orientation_object["roll"] = orientation.x;
+        orientation_object["pitch"] = orientation.y;
+        orientation_object["yaw"] = orientation.z;
+      }
+      char response[512];
+      serializeJson(doc, response);
+      ws.textAll(response);
     }
 
     void init() {
@@ -208,8 +266,13 @@ namespace drone {
     }
 
     void update() {
+      static unsigned long monitor_timer = 0;
       dns_server.processNextRequest();
       ws.cleanupClients();
+      if (millis() > monitor_timer && ws.count() > 0) {
+        monitor_timer = millis() + 200;
+        update_monitor();
+      }
     }
   }
 
@@ -266,6 +329,18 @@ namespace drone {
     LOGln("\n##############################################################\n");
   }
 
+  void reduce_gyro_error(Vector3* vec) {
+    vec->x = abs(vec->x) > 0.02 ? vec->x : 0.0;
+    vec->y = abs(vec->y) > 0.04 ? vec->x : 0.0;
+    vec->z = abs(vec->z) > 0.02 ? vec->z : 0.0;
+  }
+
+  void reduce_accelerometer_error(Vector3* vec) {
+    vec->x = abs(vec->x) > 0.02 ? vec->x : 0.0;
+    vec->y = abs(vec->y) > 0.02 ? vec->y : 0.0;
+    vec->z = abs(vec->z - 1.0) > 0.02 ? vec->z : 1.0;
+  }
+
   void update_inputs() {
     if (Serial.available()) {
       char c = Serial.read();
@@ -313,13 +388,15 @@ namespace drone {
     Vector3 gyro = mpu6050::read_gyro();
 
     gyro *= delta_time;
+    reduce_gyro_error(&gyro);
+    reduce_accelerometer_error(&acc);
 
     const float acc_roll = atan2(acc.y, acc.z) * 180.0 / PI;
     const float acc_pitch = atan2(acc.x, sqrt(acc.z * acc.z + acc.y * acc.y)) * -180.0 / PI;
 
-    orientation.z += abs(gyro.z) > 0.02 ? gyro.z : 0.0;
-    orientation.x = complementary_filter_alpha * (orientation.x + (abs(gyro.x) > 0.02 ? gyro.x : 0.0)) + (1.0 - complementary_filter_alpha) * acc_roll;
-    orientation.y = complementary_filter_alpha * (orientation.y + (abs(gyro.y) > 0.04 ? gyro.y : 0.0)) + (1.0 - complementary_filter_alpha) * acc_pitch;
+    orientation.z += gyro.z;
+    orientation.x = complementary_filter_alpha * (orientation.x + gyro.x) + (1.0 - complementary_filter_alpha) * acc_roll;
+    orientation.y = complementary_filter_alpha * (orientation.y + gyro.y) + (1.0 - complementary_filter_alpha) * acc_pitch;
   }
 
   void pid_calculation() {
@@ -364,15 +441,13 @@ namespace drone {
   }
 
   void update() {
-    static unsigned long log_time = 0.0;
     static unsigned long last_time = 0.0;
 
     delta_time = (micros() - last_time) / 1000000.0;
     last_time = micros();
 
-    server::update();
     mpu6050::update();
-    altitude = bmp180::read_altitude();
+    server::update();
 
     update_inputs();
     update_orientation();
@@ -397,15 +472,6 @@ namespace drone {
     // LOGln(">pid-current:%f", cur);
     // vel += pid;
     // cur += vel;
-
-    if (millis() > log_time) {
-      LOGln();
-      LOGln("height input:         enabled = %s, throttle = %f", enabled ? "true" : "false", throttle);
-      LOGln("orientation:          roll = %f, pitch = %f, yaw = %f", orientation.x, orientation.y, orientation.z);
-      LOGln("target orientation:   roll = %f, pitch = %f, yaw = %f", target_orientation.x, target_orientation.y, target_orientation.z);
-
-      log_time = millis() + 1000.0;
-    }
   }
 }
 

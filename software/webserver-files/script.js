@@ -1,9 +1,12 @@
 window.addEventListener('DOMContentLoaded', () => {
+    let websocket;
+    let websocket_connected = false;
+    let html_name = location.href.split("/").pop();
+    if (html_name == "" || html_name == "/")
+        html_name = "index.html";
+
     // navbar and canvas addition, current site is highlighted and set as body id for css
     {
-        let html_name = location.href.split("/").pop();
-        if (html_name == "" || html_name == "/")
-            html_name = "index.html";
         document.body.id = html_name.split(".").at(0) + "-page";
 
         // add navbar and canvas' to all pages
@@ -25,23 +28,27 @@ window.addEventListener('DOMContentLoaded', () => {
                 link.id = "current_page";
     }
 
-    // joysticks and sliders
-    {
-        let websocket = new WebSocket("ws://purploid.io");
-        let websocket_connected = false;
+    // setup websocket connection
+    if (html_name == "control.html" || html_name == "monitor.html") {
+        function connect_websocket() {
+            websocket = new WebSocket("ws://purploid.io");
 
-        websocket.onopen = (e) => { console.log('WS connection opened'); }
-        websocket.onclose = (e) => { console.log('WS connection closed'); setTimeout(() => { websocket = new WebSocket("ws://purploid.io"); }, 2000); }
-        websocket.onmessage = (e) => { console.log('WS got message: ' + e.data); }
+            websocket.onopen = (e) => { console.log('WS connection opened'); websocket_connected = true; }
+            websocket.onclose = (e) => { console.log('WS connection closed'); websocket_connected = false; setTimeout(() => { connect_websocket }, 2000); }
+        }
+        connect_websocket();
+    }
 
+    // control-page: joysticks and sliders
+    if (html_name == "control.html") {
         class Joystick {
             constructor(joystick_element) {
                 this.joystick_element = joystick_element;
-                this.joystick_element.style.cssText += "position:absolute;display:block;border-radius:50%;aspect-ratio:1/1;cursor:pointer;user-select:none;touch-action:none;";
+                this.joystick_element.style.cssText += "position:absolute;display:block;border-radius:50%;cursor:pointer;user-select:none;touch-action:none;";
 
                 this.handle = document.createElement("handle");
                 this.joystick_element.appendChild(this.handle);
-                this.handle.style.cssText = this.joystick_element.style.cssText + "transform:translate(-50%, -50%);pointer-events:none;";
+                this.handle.style.cssText = "position:absolute;display:block;border-radius:50%;transform:translate(-50%,-50%);user-select:none;pointer-events:none;touch-action:none;";
 
                 this.x = this.y = 0.0;
                 this.pointer = null;
@@ -56,11 +63,13 @@ window.addEventListener('DOMContentLoaded', () => {
                 this.joystick_element.addEventListener("pointermove", (e) => this.on_move(e));
                 this.joystick_element.addEventListener("pointerup", (e) => this.on_up(e));
                 this.joystick_element.addEventListener("pointercancel", (e) => this.on_up(e));
+                this.pos_changed = true;
             }
 
             set_handle_position() {
-                this.handle.style.top = this.y * 50 + 50 + "%";
+                this.pos_changed = true;
                 this.handle.style.left = this.x * 50 + 50 + "%";
+                this.handle.style.top = this.y * 50 + 50 + "%";
             }
 
             on_move(e) {
@@ -85,14 +94,14 @@ window.addEventListener('DOMContentLoaded', () => {
                 if (this.pointer !== e.pointerId) return;
                 this.pointer = null;
                 const anim = () => {
-                    this.x = this.x * .95;
-                    this.y = this.y * .95;
+                    this.x = this.x * .8;
+                    this.y = this.y * .8;
                     if (Math.abs(this.x) < .01)
                         this.x = 0;
                     if (Math.abs(this.y) < .01)
                         this.y = 0;
                     this.set_handle_position();
-                    if (Math.abs(this.x + this.y) > 0 && this.pointer == null) requestAnimationFrame(anim);
+                    if ((Math.abs(this.x) + Math.abs(this.y)) > 0 && this.pointer == null) requestAnimationFrame(anim);
                 }
                 requestAnimationFrame(anim);
             }
@@ -102,6 +111,44 @@ window.addEventListener('DOMContentLoaded', () => {
         for (const joystick of document.getElementsByTagName("joystick")) {
             joysticks.push(new Joystick(joystick));
         }
+
+        setInterval(() => {
+            const pitch_roll = joysticks.find((joystick) => { if (joystick.joystick_element.id == "pitch_roll") return true; });
+            const throttle_yaw = joysticks.find((joystick) => { if (joystick.joystick_element.id == "throttle_yaw") return true; });
+
+            // send all joystick control data merged via websocket
+            if (websocket_connected && (pitch_roll.pos_changed || throttle_yaw.pos_changed)) {
+                pitch_roll.pos_changed = throttle_yaw.pos_changed = false;
+                websocket.send(JSON.stringify({ msg: "set_control", "roll": pitch_roll.x, "pitch": -pitch_roll.y, "yaw": throttle_yaw.x, "throttle": -throttle_yaw.y }));
+            }
+        }, 100);
+    }
+
+    // monitor-page: update data
+    if (html_name == "monitor.html") {
+        let bmp180 = { pressure: "...", altitude: "...", temperature: "..." };
+        let mpu6050 = { gyroscope: { roll: "...", pitch: "...", yaw: "..." }, accelerometer: { x: "...", y: "...", z: "..." }, temperature: "..." };
+        let drone = { orientation: { roll: "...", pitch: "...", yaw: "..." } };
+
+        websocket.onmessage = (e) => {
+            console.log('WS got message: ' + e.data);
+            let data;
+            try { data = JSON.parse(e.data); } catch { return; }
+            if (data.msg !== "update_monitor")
+                return;
+
+            if (data.bmp180) bmp180 = data.bmp180;
+            if (data.mpu6050) mpu6050 = data.mpu6050;
+            if (data.drone) drone = data.drone;
+
+            document.getElementById("monitor-bmp180-pressure").textContent = Number.parseFloat(bmp180.pressure).toFixed(0) + " hPa";
+            document.getElementById("monitor-bmp180-altitude").textContent = Number.parseFloat(bmp180.altitude).toFixed(0) + " m";
+            document.getElementById("monitor-bmp180-temperature").textContent = Number.parseFloat(bmp180.temperature).toFixed(1) + " °C";
+            document.getElementById("monitor-mpu6050-gyroscope").textContent = `roll: ${Number.parseFloat(mpu6050.gyroscope.roll).toFixed(1)}, pitch: ${Number.parseFloat(mpu6050.gyroscope.pitch).toFixed(1)}, yaw: ${Number.parseFloat(mpu6050.gyroscope.yaw).toFixed(1)}`;
+            document.getElementById("monitor-mpu6050-accelerometer").textContent = `x: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}, y: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}, z: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}`;
+            document.getElementById("monitor-mpu6050-temperature").textContent = Number.parseFloat(mpu6050.temperature).toFixed(1) + " °C";
+            document.getElementById("monitor-drone-orientation").textContent = `roll: ${Number.parseFloat(drone.orientation.roll).toFixed(1)}, pitch: ${Number.parseFloat(drone.orientation.pitch).toFixed(1)}, yaw: ${Number.parseFloat(drone.orientation.yaw).toFixed(1)}`;;
+        };
     }
 
     // Matrix Rain Effect
