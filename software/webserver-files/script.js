@@ -1,33 +1,106 @@
-
 window.addEventListener('DOMContentLoaded', () => {
-
-
-    // set body id dependent on page and highlight current page link in navbar
+    // navbar and canvas addition, current site is highlighted and set as body id for css
     {
         let html_name = location.href.split("/").pop();
         if (html_name == "" || html_name == "/")
             html_name = "index.html";
-        console.log(html_name);
         document.body.id = html_name.split(".").at(0) + "-page";
-        console.log(document.body.id);
 
         // add navbar and canvas' to all pages
+        let insert = `<canvas id="canvas1"></canvas><canvas id="canvas2"></canvas>`;
+
         if (document.body.id != "setup-page") {
-            const insert = String.raw`
-<canvas id="canvas1"></canvas>
-<canvas id="canvas2"></canvas>
+            insert += String.raw`
 <nav>
-    <a href="http://purploid.io/index.html"><span class="rounded-icon">home</span></a>
-    <a href="http://purploid.io/control.html"><span class="rounded-icon">flight</span></a>
-    <a href="http://purploid.io/monitor.html"><span class="rounded-icon">desktop_windows</span></a>
-    <a href="http://purploid.io/settings.html"><span class="rounded-icon">instant_mix</span></a>
+    <a href="index.html"><span class="rounded-icon">home</span></a>
+    <a href="control.html"><span class="rounded-icon">flight</span></a>
+    <a href="monitor.html"><span class="rounded-icon">desktop_windows</span></a>
+    <a href="settings.html"><span class="rounded-icon">instant_mix</span></a>
 </nav>`;
-            document.body.innerHTML = insert + document.body.innerHTML;
+        }
+        document.body.innerHTML = insert + document.body.innerHTML;
+
+        for (link of document.querySelectorAll("nav a"))
+            if (link.href.split("/").pop() == html_name)
+                link.id = "current_page";
+    }
+
+    // joysticks and sliders
+    {
+        let websocket = new WebSocket("ws://purploid.io");
+        let websocket_connected = false;
+
+        websocket.onopen = (e) => { console.log('WS connection opened'); }
+        websocket.onclose = (e) => { console.log('WS connection closed'); setTimeout(() => { websocket = new WebSocket("ws://purploid.io"); }, 2000); }
+        websocket.onmessage = (e) => { console.log('WS got message: ' + e.data); }
+
+        class Joystick {
+            constructor(joystick_element) {
+                this.joystick_element = joystick_element;
+                this.joystick_element.style.cssText += "position:absolute;display:block;border-radius:50%;aspect-ratio:1/1;cursor:pointer;user-select:none;touch-action:none;";
+
+                this.handle = document.createElement("handle");
+                this.joystick_element.appendChild(this.handle);
+                this.handle.style.cssText = this.joystick_element.style.cssText + "transform:translate(-50%, -50%);pointer-events:none;";
+
+                this.x = this.y = 0.0;
+                this.pointer = null;
+                this.set_handle_position();
+
+                this.joystick_element.addEventListener("pointerdown", (e) => {
+                    if (this.pointer !== null) return;
+                    this.pointer = e.pointerId;
+                    this.joystick_element.setPointerCapture(e.pointerId);
+                    this.on_move(e);
+                });
+                this.joystick_element.addEventListener("pointermove", (e) => this.on_move(e));
+                this.joystick_element.addEventListener("pointerup", (e) => this.on_up(e));
+                this.joystick_element.addEventListener("pointercancel", (e) => this.on_up(e));
+            }
+
+            set_handle_position() {
+                this.handle.style.top = this.y * 50 + 50 + "%";
+                this.handle.style.left = this.x * 50 + 50 + "%";
+            }
+
+            on_move(e) {
+                if (this.pointer !== e.pointerId) return;
+                const rect = this.joystick_element.getBoundingClientRect();
+                const radius = rect.width / 2;
+                this.x = (e.clientX - (rect.left + radius)) / radius;
+                this.y = (e.clientY - (rect.top + radius)) / radius;
+                if (Math.abs(this.x) < .2)
+                    this.x = 0;
+                if (Math.abs(this.y) < .2)
+                    this.y = 0;
+                const dist = Math.hypot(this.x, this.y);
+                if (dist > 1) {
+                    this.x /= dist;
+                    this.y /= dist;
+                }
+                this.set_handle_position();
+            }
+
+            on_up(e) {
+                if (this.pointer !== e.pointerId) return;
+                this.pointer = null;
+                const anim = () => {
+                    this.x = this.x * .95;
+                    this.y = this.y * .95;
+                    if (Math.abs(this.x) < .01)
+                        this.x = 0;
+                    if (Math.abs(this.y) < .01)
+                        this.y = 0;
+                    this.set_handle_position();
+                    if (Math.abs(this.x + this.y) > 0 && this.pointer == null) requestAnimationFrame(anim);
+                }
+                requestAnimationFrame(anim);
+            }
         }
 
-        for (link of document.querySelectorAll("nav a")) {
-            if (link.href == "http://purploid.io/" + html_name)
-                link.id = "current_page";
+        const joysticks = [];
+        for (const joystick of document.getElementsByTagName("joystick")) {
+            joysticks.push(new Joystick(joystick));
         }
     }
 
@@ -107,21 +180,13 @@ window.addEventListener('DOMContentLoaded', () => {
         let lastTime = 0;
         let trails = [];
         let columns = Math.ceil(canvas.width / fontSize);
-        // let lastWidth = window.innerWidth;
-        // let lastHeight = window.innerHeight;
+
+        for (let i = 0; i < Math.floor(columns / 2); i++) {
+            let newx = Math.floor(Math.random() * columns) * fontSize;
+            trails.push(new Trail(newx, Math.floor(Math.random() * (Math.floor(canvas.height / fontSize) - 10)) * fontSize, Math.floor(Math.random() * 10) + 5, (Math.random() * 10 + 2) * speed_multiplier));
+        }
 
         function tick(timeStamp) {
-            // if (lastWidth != window.innerWidth || lastHeight != window.innerHeight) {
-            //     canvas.width = window.innerWidth;
-            //     canvas.height = window.innerHeight;
-            //     canvas2.width = window.innerWidth;
-            //     canvas2.height = window.innerHeight;
-            //     ctx.clearRect(0, 0, canvas.width, canvas.height);
-            //     ctx2.clearRect(0, 0, canvas2.width, canvas2.height);
-            //     columns = Math.ceil(canvas.width / fontSize);
-            // // }
-            // lastWidth = window.innerWidth;
-            // lastHeight = window.innerHeight;
             const deltaTime = (timeStamp - lastTime) / 1000;
             const fps = 1 / deltaTime;
             lastTime = timeStamp;

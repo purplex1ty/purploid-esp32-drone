@@ -54,10 +54,11 @@ namespace drone {
     const byte DNS_PORT = 53;
     static DNSServer dns_server;
     static AsyncWebServer server(80);
+    static AsyncWebSocket ws("/");
 
     volatile bool client_setup = false;
 
-    void handle_main_domain(AsyncWebServerRequest* request) {
+    void http_handle_main_domain(AsyncWebServerRequest* request) {
       WebRequestMethodComposite method = request->method();
       String host = request->host();
       String path = request->url();
@@ -68,10 +69,10 @@ namespace drone {
         request->send(LittleFS, "/style.css", "text/css");
       else if (path == "/script.js")
         request->send(LittleFS, "/script.js", "application/javascript");
-      else if (path == "/roboto.woff2")
-        request->send(LittleFS, "/roboto.woff2", "font/woff2");
-      else if (path == "/icons.woff2")
-        request->send(LittleFS, "/icons.woff2", "font/woff2");
+      else if (path == "/assets/roboto.woff2")
+        request->send(LittleFS, "/assets/roboto.woff2", "font/woff2");
+      else if (path == "/assets/icons.woff2")
+        request->send(LittleFS, "/assets/icons.woff2", "font/woff2");
       else if (path == "/setup.html") {
         request->send(LittleFS, "/setup.html", "text/html");
         if (request->hasParam("done"))
@@ -117,7 +118,7 @@ namespace drone {
         request->redirect("/");
     }
 
-    void handle_captive_portal(AsyncWebServerRequest* request) {
+    void http_handle_captive_portal(AsyncWebServerRequest* request) {
       String host = request->host();
 
       if (host == "captive.apple.com") {
@@ -139,7 +140,7 @@ namespace drone {
         request->redirect("http://purploid.io");
     }
 
-    void handle_request(AsyncWebServerRequest* request) {
+    void http_handle_request(AsyncWebServerRequest* request) {
       if (!request) {
         LOGln("handle_request failed with empty request pointer");
         return;
@@ -147,9 +148,37 @@ namespace drone {
       LOGln("Incoming request:\n\tMethod: %s, Host: %s, Path: %s", request->methodToString(), request->host().c_str(), request->url().c_str());
 
       if (request->host() == "purploid.io")
-        handle_main_domain(request);
+        http_handle_main_domain(request);
       else
-        handle_captive_portal(request);
+        http_handle_captive_portal(request);
+    }
+
+    void ws_handle_message(void* arg, unsigned char* data, size_t len) {
+      LOGln("WS Incoming message: %s", data);
+    }
+
+    void ws_event(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type, void* arg, unsigned char* data, size_t len) {
+      switch (type) {
+      case WS_EVT_CONNECT:
+        LOGln("WS client #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
+        ws.cleanupClients();
+        if (ws.count() > 1) {
+          Serial.printf("Rejecting client #%u - server busy\n", client->id());
+          client->close(1008, "Only one client allowed");
+          return;
+        }
+        break;
+      case WS_EVT_DISCONNECT:
+        LOGln("WS client #%u disconnected\n", client->id());
+        break;
+      case WS_EVT_DATA:
+        ws_handle_message(arg, data, len);
+        break;
+      case WS_EVT_PONG:
+      case WS_EVT_PING:
+      case WS_EVT_ERROR:
+        break;
+      }
     }
 
     void init() {
@@ -170,13 +199,18 @@ namespace drone {
           ;
       }
       WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
-      server.onNotFound(handle_request);
+      ws.onEvent(ws_event);
+      server.addHandler(&ws);
+      server.onNotFound(http_handle_request);
       server.begin();
 
       LOGln("done.");
     }
 
-    void update() { dns_server.processNextRequest(); }
+    void update() {
+      dns_server.processNextRequest();
+      ws.cleanupClients();
+    }
   }
 
   void update_pid_constants(bool read_write) {
