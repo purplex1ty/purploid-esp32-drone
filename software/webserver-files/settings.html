@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,6 +9,40 @@
     <link rel="icon" href="data:,">
     <title>Purploid-Settings</title>
 </head>
+
 <body>
-    
+    <div>
+        <h2>PID Tuning</h2>
+        <table id="pid-tuning-values">
+            <thead>
+                <th>Axis</th>
+                <th>P</th>
+                <th>I</th>
+                <th>D</th>
+            </thead>
+            <tr>
+                <th>Roll: </th>
+                <td><input type="number" placeholder="1.5"></td>
+                <td><input type="number" placeholder="0.1"></td>
+                <td><input type="number" placeholder="0.01"></td>
+            </tr>
+            <tr>
+                <th>Pitch: </th>
+                <td><input type="number" placeholder="1.5"></td>
+                <td><input type="number" placeholder="0.1"></td>
+                <td><input type="number" placeholder="0.01"></td>
+            </tr>
+            <tr>
+                <th>Yaw: </th>
+                <td><input type="number" placeholder="1.5"></td>
+                <td><input type="number" placeholder="0.1"></td>
+                <td><input type="number" placeholder="0.01"></td>
+            </tr>
+        </table>
+        <div>
+            <label class="prevent-select">Save permanently:</label>
+            <input id="pid-save-permanently" type="checkbox">
+            <button id="pid-update">Update</button>
+        </div>
+    </div>
 </body>

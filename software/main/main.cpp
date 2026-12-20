@@ -31,9 +31,9 @@ namespace drone {
   // pid tuning
   Vector3 pid_constants[] = {
       // p,    i,    d
-      {1.0, 0.0, 0.0},  // roll
-      {1.0, 0.0, 0.0},  // pitch
-      {1.0, 0.0, 0.0},  // yaw
+      {1.5, 0.1, 0.01},  // roll
+      {1.5, 0.1, 0.01},  // pitch
+      {1.5, 0.1, 0.01},  // yaw
   };
 
   // input variables
@@ -50,6 +50,7 @@ namespace drone {
 
   void reduce_gyro_error(Vector3* vec);
   void reduce_accelerometer_error(Vector3* vec);
+  void save_pid_constants(bool read_write);
 
   namespace server {
     const char* ap_ssid = "purploid-drone";
@@ -136,30 +137,34 @@ namespace drone {
       LOGln("");
       const String message_type = doc["msg"];
       LOGln("Message type: %s", message_type.c_str());
-      if (message_type == "set_control") {
+      if (message_type == "set_attitude_target") {
         throttle = doc["throttle"];
         target_orientation.x = doc["pitch"];
         target_orientation.y = doc["roll"];
         target_orientation.z = doc["yaw"];
         LOGln("Set control: throttle=%f, pitch=%f, roll=%f, yaw=%f", throttle, target_orientation.x, target_orientation.y, target_orientation.z);
       } else if (message_type == "set_pid_constants") {
-        if (!doc["axis"].is<String>() || !doc["term"].is<String>() || !doc["value"].is<float>())
-          return;
-        const String axis_str = doc["axis"];
-        const uint8_t axis = axis_str == "roll" ? 0 : axis_str == "pitch" ? 1 : axis_str == "yaw" ? 2 : 255;
-        const String term_str = doc["term"];
-        const uint8_t term = term_str == "p" ? 0 : term_str == "i" ? 1 : term_str == "d" ? 2 : 255;
-        const float value = doc["value"];
+        const char* terms[] = {"roll", "pitch", "yaw"};
+        for (uint8_t i = 0; i < 3; i++) {
+          JsonObject pid = doc[terms[i]].as<JsonObject>();
+          if (pid.isNull())
+            continue;
+          if (pid["p"].is<float>() && abs((float)pid["p"]) <= 5)
+            pid_constants[i].x = pid["p"];
+          if (pid["i"].is<float>() && abs((float)pid["i"]) <= 5)
+            pid_constants[i].y = pid["i"];
+          if (pid["d"].is<float>() && abs((float)pid["d"]) <= 5)
+            pid_constants[i].z = pid["d"];
+        }
+        LOGln("Set pid constants: roll: %f, %f, %f, pitch: %f, %f, %f, yaw: %f, %f, %f", pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
 
-        if (axis == 255 || term == 255 || abs(value) > 5)
-          return;
-
-        pid_constants[axis][term] = value;
-        LOGln("Set pid_constant: axis=%u, term=%u, value=%f", axis, term, value);
-        LOGln("Set pid_constant: axis=%s, term=%s, value=%f", axis_str.c_str(), term_str.c_str(), value);
+        if (doc["save_permanently"] == true) {
+          LOGln("And saved them permanently");
+          save_pid_constants(true);
+        }
       } else if (message_type == "get_pid_constants") {
         doc.clear();
-        doc["msg"] = "set_pid_constants";
+        doc["msg"] = "send_pid_constants";
         const char* terms[] = {"roll", "pitch", "yaw"};
         for (uint8_t i = 0; i < 3; i++) {
           JsonObject pid = doc[terms[i]].to<JsonObject>();
@@ -276,7 +281,7 @@ namespace drone {
     }
   }
 
-  void update_pid_constants(bool read_write) {
+  void save_pid_constants(bool read_write) {
     prefs.begin("purploid-drone", false);
     if (read_write)  // write
       prefs.putBytes("pid_constants", pid_constants, sizeof(pid_constants));
@@ -321,7 +326,7 @@ namespace drone {
     SERIAL_BEGIN(115200);
     LOGln("\n\nPurploid-ESP32Drone starting...\t");
 
-    update_pid_constants(false);
+    save_pid_constants(false);
     server::init();
     init_sensors();
     init_motors();
@@ -332,7 +337,7 @@ namespace drone {
   void reduce_gyro_error(Vector3* vec) {
     vec->x = abs(vec->x) > 0.02 ? vec->x : 0.0;
     vec->y = abs(vec->y) > 0.04 ? vec->x : 0.0;
-    vec->z = abs(vec->z) > 0.02 ? vec->z : 0.0;
+    vec->z = abs(vec->z) > 0.03 ? vec->z : 0.0;
   }
 
   void reduce_accelerometer_error(Vector3* vec) {

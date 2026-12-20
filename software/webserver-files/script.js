@@ -4,7 +4,7 @@ window.addEventListener('DOMContentLoaded', () => {
     let html_name = location.href.split("/").pop();
     if (html_name == "" || html_name == "/")
         html_name = "index.html";
-
+    console.log("Current page: " + html_name);
     // navbar and canvas addition, current site is highlighted and set as body id for css
     {
         document.body.id = html_name.split(".").at(0) + "-page";
@@ -14,7 +14,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
         if (document.body.id != "setup-page") {
             insert += String.raw`
-<nav>
+<nav class="prevent-select">
     <a href="index.html"><span class="rounded-icon">home</span></a>
     <a href="control.html"><span class="rounded-icon">flight</span></a>
     <a href="monitor.html"><span class="rounded-icon">desktop_windows</span></a>
@@ -28,28 +28,28 @@ window.addEventListener('DOMContentLoaded', () => {
                 link.id = "current_page";
     }
 
-    // setup websocket connection
-    if (html_name == "control.html" || html_name == "monitor.html") {
+    // setup websocket connection for selected pages
+    if (html_name == "control.html" || html_name == "monitor.html" || html_name == "settings.html") {
         function connect_websocket() {
             websocket = new WebSocket("ws://purploid.io");
 
-            websocket.onopen = (e) => { console.log('WS connection opened'); websocket_connected = true; }
-            websocket.onclose = (e) => { console.log('WS connection closed'); websocket_connected = false; setTimeout(() => { connect_websocket }, 2000); }
+            websocket.onopen = (e) => { console.log('WS connection opened'); websocket_connected = true; };
+            websocket.onclose = (e) => { console.log('WS connection closed'); websocket_connected = false; setTimeout(() => { connect_websocket }, 2000); };
         }
         connect_websocket();
     }
 
-    // control-page: joysticks and sliders
+    // control-page: instantiate joysticks and sliders and transmit 
     if (html_name == "control.html") {
         class Joystick {
             constructor(joystick_element) {
                 this.joystick_element = joystick_element;
                 this.joystick_element.style.cssText += "position:absolute;display:block;border-radius:50%;cursor:pointer;user-select:none;touch-action:none;";
-
+                this.joystick_element.classList.add("prevent-select");
                 this.handle = document.createElement("handle");
                 this.joystick_element.appendChild(this.handle);
                 this.handle.style.cssText = "position:absolute;display:block;border-radius:50%;transform:translate(-50%,-50%);user-select:none;pointer-events:none;touch-action:none;";
-
+                this.handle.classList.add("prevent-select");
                 this.x = this.y = 0.0;
                 this.pointer = null;
                 this.set_handle_position();
@@ -124,11 +124,16 @@ window.addEventListener('DOMContentLoaded', () => {
         }, 100);
     }
 
-    // monitor-page: update data
+    // monitor-page: update displayed data
     if (html_name == "monitor.html") {
         let bmp180 = { pressure: "...", altitude: "...", temperature: "..." };
         let mpu6050 = { gyroscope: { roll: "...", pitch: "...", yaw: "..." }, accelerometer: { x: "...", y: "...", z: "..." }, temperature: "..." };
         let drone = { orientation: { roll: "...", pitch: "...", yaw: "..." } };
+        let elements = ["monitor-bmp180-pressure", "monitor-bmp180-altitude", "monitor-bmp180-temperature", "monitor-mpu6050-gyroscope", "monitor-mpu6050-accelerometer", "monitor-mpu6050-temperature", "monitor-drone-orientation"];
+        for (let i = 0; i < elements.length; i++) {
+            elements[i] = document.getElementById(elements[i]);
+        }
+        console.log(elements);
 
         websocket.onmessage = (e) => {
             console.log('WS got message: ' + e.data);
@@ -141,19 +146,71 @@ window.addEventListener('DOMContentLoaded', () => {
             if (data.mpu6050) mpu6050 = data.mpu6050;
             if (data.drone) drone = data.drone;
 
-            document.getElementById("monitor-bmp180-pressure").textContent = Number.parseFloat(bmp180.pressure).toFixed(0) + " hPa";
-            document.getElementById("monitor-bmp180-altitude").textContent = Number.parseFloat(bmp180.altitude).toFixed(0) + " m";
-            document.getElementById("monitor-bmp180-temperature").textContent = Number.parseFloat(bmp180.temperature).toFixed(1) + " °C";
-            document.getElementById("monitor-mpu6050-gyroscope").textContent = `roll: ${Number.parseFloat(mpu6050.gyroscope.roll).toFixed(1)}, pitch: ${Number.parseFloat(mpu6050.gyroscope.pitch).toFixed(1)}, yaw: ${Number.parseFloat(mpu6050.gyroscope.yaw).toFixed(1)}`;
-            document.getElementById("monitor-mpu6050-accelerometer").textContent = `x: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}, y: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}, z: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}`;
-            document.getElementById("monitor-mpu6050-temperature").textContent = Number.parseFloat(mpu6050.temperature).toFixed(1) + " °C";
-            document.getElementById("monitor-drone-orientation").textContent = `roll: ${Number.parseFloat(drone.orientation.roll).toFixed(1)}, pitch: ${Number.parseFloat(drone.orientation.pitch).toFixed(1)}, yaw: ${Number.parseFloat(drone.orientation.yaw).toFixed(1)}`;;
+            elements[0].textContent = Number.parseFloat(bmp180.pressure).toFixed(0) + " hPa";
+            elements[1].textContent = Number.parseFloat(bmp180.altitude).toFixed(0) + " m";
+            elements[2].textContent = Number.parseFloat(bmp180.temperature).toFixed(1) + " °C";
+            elements[3].textContent = `roll: ${Number.parseFloat(mpu6050.gyroscope.roll).toFixed(1)}, pitch: ${Number.parseFloat(mpu6050.gyroscope.pitch).toFixed(1)}, yaw: ${Number.parseFloat(mpu6050.gyroscope.yaw).toFixed(1)}`;
+            elements[4].textContent = `x: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}, y: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}, z: ${Number.parseFloat(mpu6050.accelerometer.x).toFixed(1)}`;
+            elements[5].textContent = Number.parseFloat(mpu6050.temperature).toFixed(1) + " °C";
+            elements[6].textContent = `roll: ${Number.parseFloat(drone.orientation.roll).toFixed(1)}, pitch: ${Number.parseFloat(drone.orientation.pitch).toFixed(1)}, yaw: ${Number.parseFloat(drone.orientation.yaw).toFixed(1)}`;;
+
+            console.log(elements);
+        };
+    }
+
+    // settings-page: tune pid
+    if (html_name == "settings.html") {
+        let pid_data = { msg: "set_pid_constants", roll: { p: "...", i: "...", d: "...", }, pitch: { p: "...", i: "...", d: "...", }, yaw: { p: "...", i: "...", d: "...", } }
+
+        function update_inputs(get_set) {
+            const axes = ["roll", "pitch", "yaw"];
+            const terms = ["p", "i", "d"];
+            const rows = document.querySelectorAll("#pid-tuning-values tr");
+
+            axes.forEach((axis, a) => {
+                const inputs = rows[a + 1].querySelectorAll("input");
+                terms.forEach((term, t) => {
+                    if (get_set) // write to inputs
+                        inputs[t].valueAsNumber = pid_data[axis][term];
+                    else if (!isNaN(inputs[t].valueAsNumber))   // read from inputs
+                        pid_data[axis][term] = inputs[t].valueAsNumber;
+                });
+            });
+
+            console.log(pid_data);
+        };
+
+        document.getElementById("pid-update").onclick = () => {
+            update_inputs(false);
+            pid_data.msg = "set_pid_constants";
+            pid_data.save_permanently = document.getElementById("pid-save-permanently").checked;
+            document.getElementById("pid-save-permanently").checked = false;
+            websocket.send(JSON.stringify(pid_data));
+        }
+
+        websocket.onmessage = (e) => {
+            console.log('WS got message: ' + e.data);
+            let data;
+            try { data = JSON.parse(e.data); } catch { return; }
+            if (data.msg != "send_pid_constants")
+                return;
+
+            pid_data = data;
+            update_inputs(true);
+        }
+
+        websocket.onopen = (e) => {
+            console.log('WS connection opened');
+            websocket_connected = true;
+            websocket.send(JSON.stringify({ msg: "get_pid_constants" }));
         };
     }
 
     // Matrix Rain Effect
     {
-        const fontSize = 18;
+        fontSize = window.innerWidth / 60;
+        if (fontSize < 16)
+            fontSize = 16;
         const speed_multiplier = 1.7;
         const spawn_area = 20;
         const spawn_multiplier = 2.0;
@@ -165,14 +222,14 @@ window.addEventListener('DOMContentLoaded', () => {
         const ctx = canvas.getContext("2d");
         canvas.width = window.innerWidth;
         canvas.height = window.innerHeight;
-        canvas.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(.5vw); -webkit-filter: blur(.5vw);" : "");
+        canvas.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(calc(.5 * var(--s))); -webkit-filter: blur(calc(.5 * var(--s)));" : "");
 
         //Setup canvas 2
         const canvas2 = document.getElementById("canvas2");
         const ctx2 = canvas2.getContext("2d");
         canvas2.width = window.innerWidth;
         canvas2.height = window.innerHeight;
-        canvas2.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(.6vw); -webkit-filter: blur(.6vw);" : "");
+        canvas2.style = "position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -99;" + (debug == false ? " filter: blur(calc(.6 * var(--s))); -webkit-filter: blur(calc(.6 * var(--s)));" : "");
 
         class Trail {
             constructor(x, y, length, speed) {
@@ -299,6 +356,9 @@ window.addEventListener('DOMContentLoaded', () => {
             canvas2.height = window.innerHeight;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             ctx2.clearRect(0, 0, canvas2.width, canvas2.height);
+            fontSize = window.innerWidth / 60;
+            if (fontSize < 16)
+                fontSize = 16;
             columns = Math.ceil(canvas.width / fontSize);
         });
     }
