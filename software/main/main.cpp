@@ -1,11 +1,16 @@
 #include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
-#include <Preferences.h>
-#include <WiFi.h>
 
 #include "LittleFS.h"
 #include "sensors.h"
+
+#if defined(ESP32)
+#include <Preferences.h>
+#include <WiFi.h>
+#elif defined(ESP8266)
+#include <ESP8266WiFi.h>
+#endif
 
 #define DEBUG  // comment this out to disable debug output
 
@@ -20,13 +25,22 @@
 #endif
 
 namespace drone {
+#if defined(ESP32)
   Preferences prefs;
+#endif
 
   const float complementary_filter_alpha = 0.98;
 
   // motor pins
+#if defined(ESP32)
   const uint8_t motor_pwm_pins[4] = {33, 25, 26, 27};
   const uint8_t motor_enable_pin = 32;
+  const uint8_t i2c_sda = 13, i2c_scl = 14;
+#elif defined(ESP8266)
+  const uint8_t motor_pwm_pins[4] = {D0, D5, D6, D7};
+  const uint8_t motor_enable_pin = D8;
+  const uint8_t i2c_sda = D2, i2c_scl = D1;
+#endif
 
   // pid tuning
   Vector3 pid_constants[] = {
@@ -51,6 +65,11 @@ namespace drone {
   void reduce_gyro_error(Vector3* vec);
   void reduce_accelerometer_error(Vector3* vec);
   void save_pid_constants(bool read_write);
+
+  void stop_program() {
+    while (true)  // loop indefinitely
+      yield();
+  }
 
   namespace server {
     const char* ap_ssid = "purploid-drone";
@@ -115,10 +134,6 @@ namespace drone {
     }
 
     void http_handle_request(AsyncWebServerRequest* request) {
-      if (!request) {
-        LOGln("handle_request failed with empty request pointer");
-        return;
-      }
       LOGln("Incoming request:\n\tMethod: %s, Host: %s, Path: %s", request->methodToString(), request->host().c_str(), request->url().c_str());
 
       if (request->host() == "purploid.io")
@@ -248,20 +263,21 @@ namespace drone {
       LOG("Initializing server...         ");
       if (!WiFi.softAP(ap_ssid, ap_pass, 1, 0, 1)) {  // WiFi Access Point on channel 1, don't hide the ssid and only allow one client at a time
         LOG("Error initializing WiFi access point");
-        while (true)  // loop indefinitely
-          ;
+        stop_program();
       }
       if (!dns_server.start(DNS_PORT, "*", WiFi.softAPIP())) {
         LOG("Error initializing DNS server");
-        while (true)  // loop indefinitely
-          ;
+        stop_program();
       }
-      if (!LittleFS.begin(true)) {
+      if (!LittleFS.begin()) {
         Serial.println("Error initializing LittleFS");
-        while (true)  // loop indefinitely
-          ;
+        stop_program();
       }
-      WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
+#if defined(ESP32)
+      WiFi.onEvent([](WiFiEvent_t event) { client_setup = false; }, ARDUINO_EVENT_WIFI_AP_STADISCONNECTED);
+#elif defined(ESP8266)
+      WiFi.onSoftAPModeStationDisconnected([](const WiFiEventSoftAPModeStationDisconnected& event) { client_setup = false; });
+#endif
       ws.onEvent(ws_event);
       server.addHandler(&ws);
       server.onNotFound(http_handle_request);
@@ -282,12 +298,14 @@ namespace drone {
   }
 
   void save_pid_constants(bool read_write) {
+#if defined(ESP32)
     prefs.begin("purploid-drone", false);
     if (read_write)  // write
       prefs.putBytes("pid_constants", pid_constants, sizeof(pid_constants));
     else if (prefs.getBytesLength("pid_constants") == sizeof(pid_constants))  // just read if already initialised
       prefs.getBytes("pid_constants", pid_constants, sizeof(pid_constants));
     prefs.end();
+#endif
   }
 
   void init_motors() {
@@ -295,19 +313,25 @@ namespace drone {
     pinMode(motor_enable_pin, OUTPUT);    // init enable pin as output
     digitalWrite(motor_enable_pin, LOW);  // disable motors at start
     for (uint8_t i = 0; i < 4; i++) {
+      pinMode(motor_pwm_pins[i], OUTPUT);
+#if defined(ESP32)
       ledcAttachChannel(motor_pwm_pins[i], 5000, 8, i);  // attach pwm to the motor pins, 5kHz, 8-bit resolution
       ledcWrite(motor_pwm_pins[i], 0);                   // set pwm duty cycle to 0, so motors are off
+#elif defined(ESP8266)
+      analogWriteRange(255);              // 8-bit resolution
+      analogWriteFreq(5000);              // 5kHz
+      analogWrite(motor_pwm_pins[i], 0);  // set pwm duty cycle to 0, so motors are off
+#endif
     }
     LOGln("done.");
   }
 
   void init_sensors() {
     LOG("Initializing sensors...         ");
-    Wire.begin(13, 14);  // SDA = GPIO 13, SCL = GPIO 14
+    Wire.begin(i2c_sda, i2c_scl);
     if (!bmp180::init() || !mpu6050::init()) {
       LOGln("BMP180 / MPU6050 initialization failed!");
-      while (true)  // loop indefinitely
-        ;
+      stop_program();
     }
     LOGln("done.");
     LOGln("Recalibrate sensors? [y / n]");
@@ -346,48 +370,6 @@ namespace drone {
     vec->z = abs(vec->z - 1.0) > 0.02 ? vec->z : 1.0;
   }
 
-  void update_inputs() {
-    if (Serial.available()) {
-      char c = Serial.read();
-      switch (c) {
-      case 'w':
-        target_orientation.x += input_change_rate * delta_time;
-        break;
-      case 's':
-        target_orientation.x -= input_change_rate * delta_time;
-        break;
-      case 'a':
-        target_orientation.y += input_change_rate * delta_time;
-        break;
-      case 'd':
-        target_orientation.y -= input_change_rate * delta_time;
-        break;
-      case 'q':
-        target_orientation.z += input_change_rate * delta_time;
-        break;
-      case 'e':
-        target_orientation.z -= input_change_rate * delta_time;
-        break;
-      case 'x':
-        throttle += input_change_rate * delta_time;
-        if (throttle > 100.0)
-          throttle = 100.0;
-        break;
-      case 'y':
-        throttle -= input_change_rate * delta_time;
-        if (throttle < 0.0)
-          throttle = 0.0;
-        break;
-      case ' ':
-        enabled = !enabled;
-        digitalWrite(motor_enable_pin, enabled);
-        break;
-      default:
-        break;
-      }
-    }
-  }
-
   void update_orientation() {
     Vector3 acc = mpu6050::read_acceleration();
     Vector3 gyro = mpu6050::read_gyro();
@@ -422,7 +404,7 @@ namespace drone {
   void update_motors() {
     // 0=fl   1=fr   2=bl   3=br
     float motor_speeds[4];
-    memset(motor_speeds, throttle, 4);
+    memset(motor_speeds, throttle, sizeof(motor_speeds));
 
     // yaw rotation
     motor_speeds[0] += pid_output.z;
@@ -442,7 +424,13 @@ namespace drone {
     motor_speeds[2] -= pid_output.y;
     motor_speeds[3] -= pid_output.y;
 
-    for (uint8_t i = 0; i < 4; i++) ledcWrite(motor_pwm_pins[i], motor_speeds[i]);
+    for (uint8_t i = 0; i < 4; i++) {
+#if defined(ESP32)
+      ledcWrite(motor_pwm_pins[i], motor_speeds[i]);
+#elif defined(ESP8266)
+      analogWrite(motor_pwm_pins[i], motor_speeds[i]);
+#endif
+    }
   }
 
   void update() {
@@ -454,7 +442,6 @@ namespace drone {
     mpu6050::update();
     server::update();
 
-    update_inputs();
     update_orientation();
     pid_calculation();
     update_motors();

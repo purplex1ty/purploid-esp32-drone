@@ -15,7 +15,7 @@ struct Vector3 {
 // =====================================================================
 namespace bmp180 {
   constexpr uint8_t ADDR = 0x77;
-  inline int16_t AC1, AC2, AC3, B1, B2, MB, MC, MD;
+  inline int16_t AC1, AC2, AC3, B1b, B2, MB, MC, MD;
   inline uint16_t AC4, AC5, AC6;
   constexpr uint8_t OSS = 1;
 

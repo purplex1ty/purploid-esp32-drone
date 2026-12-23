@@ -55,7 +55,7 @@ bool bmp180::init() {
   AC4 = (uint16_t)read16(0xB0);
   AC5 = (uint16_t)read16(0xB2);
   AC6 = (uint16_t)read16(0xB4);
-  B1 = read16(0xB6);
+  B1b = read16(0xB6);
   B2 = read16(0xB8);
   MB = read16(0xBA);
   MC = read16(0xBC);
@@ -98,7 +98,7 @@ float bmp180::read_temperature() { return ((compute_b5(read_raw_temperature()) +
 int32_t bmp180::read_pressure_pa() {
   int32_t b6 = compute_b5(read_raw_temperature()) - 4000;
   int32_t b3 = ((((int32_t)AC1 * 4 + (((((int32_t)B2 * ((b6 * b6) >> 12)) >> 11) + (((int32_t)AC2 * b6) >> 11)))) << OSS) + 2) >> 2;
-  uint32_t b4 = (uint32_t)AC4 * (uint32_t)(((((((int32_t)AC3 * b6) >> 13) + (((int32_t)B1 * ((b6 * b6) >> 12)) >> 16)) + 2) >> 2) + 32768) >> 15;
+  uint32_t b4 = (uint32_t)AC4 * (uint32_t)(((((((int32_t)AC3 * b6) >> 13) + (((int32_t)B1b * ((b6 * b6) >> 12)) >> 16)) + 2) >> 2) + 32768) >> 15;
   uint32_t b7 = ((uint32_t)read_raw_pressure() - b3) * (50000 >> OSS);
 
   int32_t p = (b7 < 0x80000000UL) ? (b7 * 2) / b4 : (b7 / b4) * 2;
