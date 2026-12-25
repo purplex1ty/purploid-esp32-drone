@@ -163,21 +163,32 @@ bool mpu6050::update() {
   return true;
 }
 
-void mpu6050::calibrate(uint16_t samples) {
-  long sum_acc[3] = {0, 0, 0};
-  long sum_gyro[3] = {0, 0, 0};
+void mpu6050::calibrate() {
+  static uint16_t samples;
+  static unsigned long last_measurement;
+  static long sum_acc[3] = {0, 0, 0};
+  static long sum_gyro[3] = {0, 0, 0};
 
-  for (uint16_t i = 0; i < samples; i++) {
-    update();
-    for (uint8_t a = 0; a < 3; a++) {
-      sum_acc[a] += raw_acc[a];
-      sum_gyro[a] += raw_gyro[a];
-    }
-    delay(3);
+  calibrating = true;
+  if (micros() - last_measurement < 3000)
+    return;
+  last_measurement = micros();
+
+  update();
+  for (uint8_t a = 0; a < 3; a++) {
+    sum_acc[a] += raw_acc[a];
+    sum_gyro[a] += raw_gyro[a];
   }
 
-  gyro_offset = {(float)sum_gyro[0] / samples / GYRO_SCALE, (float)sum_gyro[1] / samples / GYRO_SCALE, (float)sum_gyro[2] / samples / GYRO_SCALE};
-  acc_offset = {(float)sum_acc[0] / samples / ACC_SCALE, (float)sum_acc[1] / samples / ACC_SCALE, (float)sum_acc[2] / samples / ACC_SCALE - 1.0f};
+  if (++samples >= 500) {
+    gyro_offset = {(float)sum_gyro[0] / samples / GYRO_SCALE, (float)sum_gyro[1] / samples / GYRO_SCALE, (float)sum_gyro[2] / samples / GYRO_SCALE};
+    acc_offset = {(float)sum_acc[0] / samples / ACC_SCALE, (float)sum_acc[1] / samples / ACC_SCALE, (float)sum_acc[2] / samples / ACC_SCALE - 1.0f};
+
+    for (uint8_t a = 0; a < 3; a++) sum_acc[a] = sum_gyro[a] = 0;
+    calibrating = false;
+    samples = 0;
+    last_measurement = 0;
+  }
 }
 
 float mpu6050::read_temperature() { return raw_temp / 340.0f + 36.53f; }

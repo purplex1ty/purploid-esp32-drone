@@ -53,10 +53,12 @@ namespace mpu6050 {
   constexpr float ACC_SCALE = 16384.0f;
   constexpr float GYRO_SCALE = 131.0f;
 
+  inline volatile bool calibrating = false;
+
   bool write8(uint8_t reg, uint8_t val);
   bool init();
   bool update();
-  void calibrate(uint16_t samples = 500);
+  void calibrate();
   float read_temperature();
   Vector3 read_acceleration();
   Vector3 read_gyro();

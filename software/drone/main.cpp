@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <ESP8266WiFi.h>
+#include <Preferences.h>
 #include <espnow.h>
 
 #include "sensors.h"
@@ -18,14 +19,13 @@
 #endif
 
 namespace drone {
-  const float complementary_filter_alpha = 0.98;
-
   // motor pins
   const uint8_t motor_pwm_pins[4] = {D0, D5, D6, D7};
   const uint8_t motor_enable_pin = D8;
   const uint8_t i2c_sda = D2, i2c_scl = D1;
 
-  // pid tuning
+  // pid and sensor filter tuning
+  const float complementary_filter_alpha = 0.98;
   Vector3 pid_constants[] = {
       // p,    i,    d
       {1.5, 0.1, 0.01},  // roll
@@ -45,8 +45,9 @@ namespace drone {
   float altitude = 0.0;
   float delta_time = 0.0;
 
+  // esp now handling
   JsonDocument doc;
-
+  Preferences prefs;
   uint8_t esp_now_controller_address[] = {0xCC, 0xDB, 0xA7, 0x62, 0xB1, 0xEC};
 
   void reduce_gyro_error(Vector3* vec);
@@ -55,6 +56,29 @@ namespace drone {
   void stop_program() {
     while (true)  // loop indefinitely
       yield();
+  }
+
+  void save_pid_constants(bool read_write) {
+    prefs.begin("purploid-drone", false);
+    if (read_write)  // write
+      prefs.putBytes("pid_constants", pid_constants, sizeof(pid_constants));
+    else if (prefs.getBytesLength("pid_constants") == sizeof(pid_constants))  // just read if already initialised
+      prefs.getBytes("pid_constants", pid_constants, sizeof(pid_constants));
+    prefs.end();
+  }
+
+  void save_sensor_calibration_data(bool read_write) {
+    prefs.begin("purploid-drone", false);
+    if (read_write) {  // write
+      prefs.putBytes("acc_offset", &mpu6050::acc_offset, sizeof(mpu6050::acc_offset));
+      prefs.putBytes("gyro_offset", &mpu6050::gyro_offset, sizeof(mpu6050::gyro_offset));
+      LOGln("Successfully wrote sensor_calibration_data to fs, acc_offset: x=%f, y=%f, z=%f, gyro_offset: roll=%f, pitch=%f, yaw=%f", mpu6050::acc_offset.x, mpu6050::acc_offset.y, mpu6050::acc_offset.z, mpu6050::gyro_offset.x, mpu6050::gyro_offset.y, mpu6050::gyro_offset.z);
+    } else if (prefs.getBytesLength("pid_constants") == sizeof(pid_constants)) {  // just read if already initialised
+      prefs.getBytes("acc_offset", &mpu6050::acc_offset, sizeof(mpu6050::acc_offset));
+      prefs.getBytes("gyro_offset", &mpu6050::gyro_offset, sizeof(mpu6050::gyro_offset));
+      LOGln("Successfully read sensor_calibration_data from fs, acc_offset: x=%f, y=%f, z=%f, gyro_offset: roll=%f, pitch=%f, yaw=%f", mpu6050::acc_offset.x, mpu6050::acc_offset.y, mpu6050::acc_offset.z, mpu6050::gyro_offset.x, mpu6050::gyro_offset.y, mpu6050::gyro_offset.z);
+    }
+    prefs.end();
   }
 
   void init_motors() {
@@ -83,16 +107,6 @@ namespace drone {
       stop_program();
     }
     LOGln("done.");
-    LOGln("Recalibrate sensors? [y / n]");
-    while (!Serial.available());
-    if (Serial.read() == 'y') {
-      mpu6050::calibrate();
-      LOGln("Calibration data:");
-      LOGln("inline Vector3 gyro_offset = { %f, %f, %f };", mpu6050::gyro_offset.x, mpu6050::gyro_offset.y, mpu6050::gyro_offset.z);
-      LOGln("inline Vector3 acc_offset = { %f, %f, %f };", mpu6050::acc_offset.x, mpu6050::acc_offset.y, mpu6050::acc_offset.z);
-      LOGln("Please replace these at line 38/39 in software/lib/sensors/sensors.h with their old ones.");
-    } else
-      LOGln("Reusing calibration data.");
   }
 
   void esp_now_sent(uint8_t* mac_addr, uint8_t status) {
@@ -103,20 +117,20 @@ namespace drone {
   void esp_now_receive(uint8_t* mac, uint8_t* data, uint8_t len) {
     LOGln("esp_now Incoming message: %u", len);
     doc.clear();
-    deserializeJson(doc, data);
+    deserializeJson(doc, data, len);
 #ifdef DEBUG
     serializeJsonPretty(doc, Serial);
 #endif
     LOGln("");
-    const String message_type = doc["msg"];
-    LOGln("Message type: %s", message_type.c_str());
-    if (message_type == "set_attitude_target") {
+    const char* message_type = doc["msg"] | "";
+    LOGln("Message type: %s", message_type);
+    if (strcmp(message_type, "set_attitude_target") == 0) {
       throttle = doc["t"];
       target_orientation.x = doc["p"];
       target_orientation.y = doc["r"];
       target_orientation.z = doc["y"];
       LOGln("Set control: throttle=%f, pitch=%f, roll=%f, yaw=%f", throttle, target_orientation.x, target_orientation.y, target_orientation.z);
-    } else if (message_type == "set_pid_constants") {
+    } else if (strcmp(message_type, "set_pid_constants") == 0) {
       const char* terms[] = {"roll", "pitch", "yaw"};
       for (uint8_t i = 0; i < 3; i++) {
         JsonObject pid = doc[terms[i]].as<JsonObject>();
@@ -130,7 +144,11 @@ namespace drone {
           pid_constants[i].z = pid["d"];
       }
       LOGln("Set pid constants: roll: %f, %f, %f, pitch: %f, %f, %f, yaw: %f, %f, %f", pid_constants[0].x, pid_constants[0].y, pid_constants[0].z, pid_constants[1].x, pid_constants[1].y, pid_constants[1].z, pid_constants[2].x, pid_constants[2].y, pid_constants[2].z);
-    } else if (message_type == "get_pid_constants") {
+      if (doc["save_permanently"] == true) {
+        LOGln("And saved them permanently");
+        save_pid_constants(true);
+      }
+    } else if (strcmp(message_type, "get_pid_constants") == 0) {
       doc.clear();
       doc["msg"] = "send_pid_constants";
       const char* terms[] = {"roll", "pitch", "yaw"};
@@ -145,7 +163,8 @@ namespace drone {
       LOGln("Sent pid_constants: %s", response);
       if (esp_now_send(esp_now_controller_address, (unsigned char*)&response, len) != 0)
         LOGln("Error forwarding pid_constants to controller");
-    }
+    } else if (strcmp(message_type, "calibrate_sensors") == 0)
+      mpu6050::calibrating = true;
   }
 
   void init_esp_now() {
@@ -167,6 +186,8 @@ namespace drone {
     SERIAL_BEGIN(115200);
     LOGln("\n\nPurploid-ESP32Drone starting...\t");
 
+    save_pid_constants(false);
+    save_sensor_calibration_data(false);
     init_esp_now();
     init_sensors();
     init_motors();
@@ -297,6 +318,17 @@ namespace drone {
 
     delta_time = (micros() - last_time) / 1000000.0;
     last_time = micros();
+
+    if (mpu6050::calibrating) {
+      mpu6050::calibrate();
+      if (!mpu6050::calibrating) {
+        LOGln("Calibrated sensors, data:");
+        LOGln("gyro_offset = { %f, %f, %f };", mpu6050::gyro_offset.x, mpu6050::gyro_offset.y, mpu6050::gyro_offset.z);
+        LOGln("acc_offset = { %f, %f, %f };", mpu6050::acc_offset.x, mpu6050::acc_offset.y, mpu6050::acc_offset.z);
+        save_sensor_calibration_data(true);
+      }
+      return;
+    }
 
     mpu6050::update();
 

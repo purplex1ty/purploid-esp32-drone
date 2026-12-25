@@ -136,7 +136,6 @@ window.addEventListener('DOMContentLoaded', () => {
         console.log(elements);
 
         websocket.onmessage = (e) => {
-            console.log('WS got message: ' + e.data);
             let data;
             try { data = JSON.parse(e.data); } catch { return; }
             if (data.msg !== "update_monitor")
@@ -153,8 +152,6 @@ window.addEventListener('DOMContentLoaded', () => {
             elements[4].textContent = `x: ${Number.parseFloat(mpu6050.a.x).toFixed(1)}, y: ${Number.parseFloat(mpu6050.a.x).toFixed(1)}, z: ${Number.parseFloat(mpu6050.a.x).toFixed(1)}`;
             elements[5].textContent = Number.parseFloat(mpu6050.t).toFixed(1) + " °C";
             elements[6].textContent = `roll: ${Number.parseFloat(drone.o.r).toFixed(1)}, pitch: ${Number.parseFloat(drone.o.p).toFixed(1)}, yaw: ${Number.parseFloat(drone.o.y).toFixed(1)}`;;
-
-            console.log(elements);
         };
     }
 
@@ -165,7 +162,7 @@ window.addEventListener('DOMContentLoaded', () => {
         function update_inputs(get_set) {
             const axes = ["roll", "pitch", "yaw"];
             const terms = ["p", "i", "d"];
-            const rows = document.querySelectorAll("#pid-tuning-values tr");
+            const rows = document.querySelectorAll("#pid_tuning table tr");
 
             axes.forEach((axis, a) => {
                 const inputs = rows[a + 1].querySelectorAll("input");
@@ -176,20 +173,21 @@ window.addEventListener('DOMContentLoaded', () => {
                         pid_data[axis][term] = inputs[t].valueAsNumber;
                 });
             });
-
-            console.log(pid_data);
         };
 
-        document.getElementById("pid-update").onclick = () => {
+        document.querySelector("#pid_tuning div button").onclick = () => {
             update_inputs(false);
             pid_data.msg = "set_pid_constants";
-            pid_data.save_permanently = document.getElementById("pid-save-permanently").checked;
-            document.getElementById("pid-save-permanently").checked = false;
+            pid_data.save_permanently = document.querySelector("#pid_tuning div input").checked;
+            document.querySelector("#pid_tuning div input").checked = false;
             websocket.send(JSON.stringify(pid_data));
         }
 
+        document.querySelector("#calibrate_sensors button").onclick = () => {
+            websocket.send("{\"msg\": \"calibrate_sensors\"}");
+        }
+
         websocket.onmessage = (e) => {
-            console.log('WS got message: ' + e.data);
             let data;
             try { data = JSON.parse(e.data); } catch { return; }
             if (data.msg != "send_pid_constants")

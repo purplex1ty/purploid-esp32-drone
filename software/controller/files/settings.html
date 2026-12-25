@@ -11,9 +11,9 @@
 </head>
 
 <body>
-    <div class="panel">
+    <div id="pid_tuning" class="panel">
         <h2>PID Tuning</h2>
-        <table id="pid-tuning-values">
+        <table>
             <thead>
                 <th>Axis</th>
                 <th>P</th>
@@ -41,8 +41,12 @@
         </table>
         <div>
             <label class="prevent-select">Save permanently:</label>
-            <input id="pid-save-permanently" type="checkbox">
-            <button id="pid-update">Update</button>
+            <input type="checkbox">
+            <button>Update</button>
         </div>
+    </div>
+    <div id="calibrate_sensors" class="panel">
+        <h2>Sensor Calibration</h2>
+        <button>Calibrate Sensors</button>
     </div>
 </body>

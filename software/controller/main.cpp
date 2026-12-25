@@ -28,37 +28,20 @@ struct Vector3 {
 };
 
 namespace controller {
-
-  const float complementary_filter_alpha = 0.98;
-
-  // pid tuning
-  Vector3 pid_constants[] = {
-      // p,    i,    d
-      {1.5, 0.1, 0.01},  // roll
-      {1.5, 0.1, 0.01},  // pitch
-      {1.5, 0.1, 0.01},  // yaw
-  };
-
-  // input variables
-  Vector3 target_orientation = {0.0, 0.0, 0.0};
-  bool enabled = false;
-  float throttle = 0.0;
-
-  // drone movement
-  Vector3 orientation = {0.0, 0.0, 0.0};
-  float altitude = 0.0;
-
+  // access point info 
   const char* ap_ssid = "purploid-drone";
   const char* ap_pass = nullptr;
 
-  const byte DNS_PORT = 53;
+  // server objects
   static DNSServer dns_server;
   static AsyncWebServer server(80);
   static AsyncWebSocket ws("/");
 
+  // message parsing and handling
   JsonDocument doc;
   volatile bool client_setup = false;
 
+  // esp now objects
   esp_now_peer_info_t esp_now_drone;
   uint8_t esp_now_drone_address[] = {0x18, 0xFE, 0x34, 0xED, 0xAA, 0x80};
 
@@ -134,11 +117,10 @@ namespace controller {
     serializeJsonPretty(doc, Serial);
     LOGln("");
 #endif
-    const String message_type = doc["msg"];
-    LOGln("Message type: %s", message_type.c_str());
-    if (message_type == "set_attitude_target" || message_type == "get_pid_constants" || message_type == "set_pid_constants")
-      if (esp_now_send(esp_now_drone_address, data, len) != ESP_OK)
-        LOGln("Error forwarding websocket message to drone via esp_now");
+    const char* message_type = doc["msg"] | "";
+    LOGln("Message type: %s", message_type);
+    if (esp_now_send(esp_now_drone_address, data, len) != ESP_OK)
+      LOGln("Error forwarding websocket message to drone via esp_now");
   }
 
   void ws_event(AsyncWebSocket* server, AsyncWebSocketClient* client, AwsEventType type, void* arg, unsigned char* data, size_t len) {
@@ -173,7 +155,7 @@ namespace controller {
       LOG("Error initializing WiFi access point");
       stop_program();
     }
-    if (!dns_server.start(DNS_PORT, "*", WiFi.softAPIP())) {
+    if (!dns_server.start(53, "*", WiFi.softAPIP())) {
       LOG("Error initializing DNS server");
       stop_program();
     }
